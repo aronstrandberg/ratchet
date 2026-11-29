@@ -516,3 +516,15 @@ test("changes to several pull requests of a session in a burst reach it as one m
       expect(one?.text).toContain("pull request o/r#2:\n- CI finished on aaaaaaa with failing required checks: build.")
     }).pipe(Effect.provide(TestHub.layer(undefined, { quiet: "200 millis", most: "1 minute" }))),
   ))
+
+test("an ended resource is listed from what the task and the index hold, without waking its cell", () =>
+  run(
+    Effect.gen(function* () {
+      const { pullRequests } = yield* setUp()
+      yield* pullRequests.register(session, ref, "owns")
+      yield* pullRequests.observe(facts({ state: "merged" }))
+
+      const listed = yield* pullRequests.list(session)
+      expect(listed.resources.map((row) => [row.resource, row.state, row.ended])).toEqual([["o/r#1", "Merged", "merged"]])
+    }),
+  ))

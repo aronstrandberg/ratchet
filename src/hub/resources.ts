@@ -635,7 +635,11 @@ export const make = Effect.gen(function* () {
   const unregister = Effect.fn("Resources.unregister")(function* (session: SessionId, ref: ResourceRef) {
     const key = keyOf(ref)
     const task = yield* followerOrFail(session, key)
-    yield* detach(task, ref)
+    const ended = (yield* attachmentsOf(task)).some((attachment) => attachment.resource === key && attachment.ended !== null)
+
+    // An ended resource's cell needs no word of it: waking the cell would only cost celld's time.
+    if (ended) yield* cells.sendTask(task, TaskEvent.Detached({ resource: key }))
+    else yield* detach(task, ref)
 
     return { task, resource: key }
   })
@@ -648,7 +652,16 @@ export const make = Effect.gen(function* () {
         const ref = refOf(attachment.resource)
 
         if (Option.isNone(ref)) continue
-        const standing = yield* cellOf(ref.value).standing
+
+        // The task holds how a resource ended, and the index its last state, so its cell is not woken.
+        const standing: Standing =
+          attachment.ended === null
+            ? yield* cellOf(ref.value).standing
+            : {
+                subscribers: [],
+                outcome: attachment.ended,
+                state: (yield* index.stateOf(attachment.resource).pipe(Effect.orElseSucceed(() => null))) ?? attachment.ended,
+              }
 
         const row = {
           resource: attachment.resource,
