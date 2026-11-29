@@ -22,6 +22,11 @@ export const Wake = Schema.Struct({
    * session and something it has to act on. When it is not, the message starts no turn.
    */
   screen: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  /**
+   * Whether the message may wait, for a moment, to go out with other changes for the same session as one
+   * message. A message about a resource may; an answer to a decision is sent at once.
+   */
+  gather: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 })
 
 export type Wake = typeof Wake.Type

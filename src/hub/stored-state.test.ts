@@ -55,6 +55,7 @@ test("a wake-up queued before wake-ups could carry a card still loads, as one th
   )
 
   expect(isUnborn(state) ? [] : state.outbox.map(({ card, resume }) => ({ card, resume }))).toEqual([{ card: null, resume: true }])
+  expect(isUnborn(state) ? [] : state.outbox.map((wake) => wake.gather)).toEqual([false])
   expect(storedTaskEvent('{"_tag":"WakeQueued","id":"w1","session":"ses_1","text":"It merged.","at":5}')).toMatchObject({
     card: null,
     resume: true,

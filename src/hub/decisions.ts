@@ -263,6 +263,7 @@ export const make = Effect.gen(function* () {
       card: null,
       resume: true,
       screen: false,
+      gather: false,
     }
   }
 

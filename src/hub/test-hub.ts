@@ -122,9 +122,12 @@ const cells = Layer.mergeAll(
  * The hub as it runs in production, except for what is outside it: the cells run in memory, the index on
  * SQLite in memory, and OpenCode, GitHub, Linear and incident.io are what `Control` makes them.
  */
-export const layer = (wake: WakePolicy.WakePolicy = WakePolicy.WakePolicy.cases.Everybody.make({})) =>
+export const layer = (
+  wake: WakePolicy.WakePolicy = WakePolicy.WakePolicy.cases.Everybody.make({}),
+  gathering: Wakes.Config = { quiet: 0, most: 0 },
+) =>
   Layer.mergeAll(Resources.layerWithoutDependencies, Decisions.layerWithoutDependencies).pipe(
-    Layer.provideMerge(Layer.mergeAll(Tasks.layerWithoutDependencies, Wakes.layerWithoutDependencies)),
+    Layer.provideMerge(Layer.mergeAll(Tasks.layerWithoutDependencies, Wakes.layerWithoutDependencies(gathering))),
     Layer.provideMerge(Cells.layerWithoutDependencies),
     Layer.provideMerge(Layer.mergeAll(Index.layer(sqlite()), outside, Layer.succeed(WakePolicy.Service, wake))),
     Layer.provideMerge(cells),
