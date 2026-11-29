@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test"
-import { Effect, Layer, Option, Redacted, Stream } from "effect"
+import { Duration, Effect, Layer, Option, Redacted, Stream } from "effect"
 import * as FakeWebhookProxy from "./fake-webhook-proxy.ts"
 import * as SignIns from "./sign-ins.ts"
 import * as WebhookProxy from "./webhook-proxy.ts"
@@ -42,8 +42,8 @@ const signIns = (token: string, refused: Array<string>) =>
     }),
   )
 
-const listening = (token: string, refused: Array<string> = []) =>
-  WebhookProxy.layer({ url: `http://127.0.0.1:${server.port}` }).pipe(Layer.provide(signIns(token, refused)))
+const listening = (token: string, refused: Array<string> = [], lifetime: Duration.Input = "1 minute") =>
+  WebhookProxy.layer({ url: `http://127.0.0.1:${server.port}`, lifetime }).pipe(Layer.provide(signIns(token, refused)))
 
 const scope = "lovablelabs/lovable#12"
 
@@ -120,4 +120,16 @@ test("a heartbeat with an ID moves the cursor, and the proxy's advice on reconne
     WebhookProxy.Frame.cases.Heartbeat.make({ cursor: "abc" }),
     WebhookProxy.Frame.cases.Expired.make({}),
   ])
+})
+
+test("a connection ends by itself after its lifetime, before the runtime ends the request with a failure", async () => {
+  const started = Date.now()
+
+  await Effect.runPromise(
+    Effect.flatMap(WebhookProxy.Service, (proxied) => Stream.runDrain(proxied.frames([scope], Option.none()))).pipe(
+      Effect.provide(listening("good", [], "300 millis")),
+    ),
+  )
+
+  expect(Date.now() - started).toBeLessThan(2000)
 })
