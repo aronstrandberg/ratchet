@@ -1,6 +1,21 @@
-/** A short text for what caused a failure, for a message people read. */
-export const causeText = (cause: unknown): string =>
-  cause instanceof Error ? (cause.message === "" ? cause.name : `${cause.name}: ${cause.message}`) : String(cause)
+const errorText = (error: Error) => (error.message === "" ? error.name : `${error.name}: ${error.message}`)
+
+/**
+ * A short text for what caused a failure, for a message people read, with the errors that caused it in turn:
+ * a client's error often wraps the one that says what happened, such as a connection the other side closed.
+ */
+export const causeText = (cause: unknown): string => {
+  if (!(cause instanceof Error)) return String(cause)
+  const chain = [errorText(cause)]
+  let inner: unknown = cause.cause
+
+  while (inner instanceof Error && chain.length < 5) {
+    chain.push(errorText(inner))
+    inner = inner.cause
+  }
+
+  return chain.join(", because ")
+}
 
 /**
  * The same failure as an error that survives a service binding.

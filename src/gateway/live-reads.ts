@@ -126,11 +126,22 @@ export const run = (
         let failures = 0
 
         while (true) {
+          const heardHere = yield* Ref.make(0)
+
           const ended = yield* proxy.frames(scopes, yield* Ref.get(cursor)).pipe(
-            Stream.runForEach((frame) => Effect.andThen(cover(scopes, true), hear(scopes, cursor)(frame))),
+            Stream.runForEach((frame) =>
+              Effect.andThen(Effect.andThen(Ref.update(heardHere, (count) => count + 1), cover(scopes, true)), hear(scopes, cursor)(frame)),
+            ),
             Effect.as(null),
             Effect.catch((failure) => Effect.succeed(failure.message)),
             Effect.ensuring(cover(scopes, false)),
+            // One span a connection: how long it lasted, what it heard and how it ended.
+            Effect.tap((problem) =>
+              Effect.flatMap(Ref.get(heardHere), (count) =>
+                Effect.annotateCurrentSpan({ "ratchet.proxy.frames": count, "ratchet.proxy.ended": problem ?? "closed" }),
+              ),
+            ),
+            Effect.withSpan("LiveReads.connection", { attributes: { "ratchet.proxy.scopes": scopes.length } }),
           )
 
           failures = ended === null ? 0 : failures + 1
