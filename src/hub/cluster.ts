@@ -72,7 +72,7 @@ const cells = (env: Env, config: Config.Hub) =>
 /** The hub: its application services on the cells, the D1 index and the gateway's binding. */
 const layer = (env: Env, config: Config.Hub) =>
   Layer.mergeAll(Resources.layerWithoutDependencies, Decisions.layerWithoutDependencies).pipe(
-    Layer.provideMerge(Layer.mergeAll(Tasks.layerWithoutDependencies, Wakes.layerWithoutDependencies)),
+    Layer.provideMerge(Layer.mergeAll(Tasks.layerWithoutDependencies, Wakes.layerWithoutDependencies({ quiet: "30 seconds", most: "2 minutes" }))),
     Layer.provideMerge(Cells.layerWithoutDependencies),
     Layer.provideMerge(
       Layer.mergeAll(

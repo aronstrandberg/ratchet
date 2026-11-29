@@ -487,3 +487,32 @@ test("a pass of CI wakes a session that waits for it, and is screened for one th
       expect(wakes[0]?.text).toContain('You last said of your work on it: waiting-ci, "Waits for CI, then queues."')
     }),
   ))
+
+test("changes to several pull requests of a session in a burst reach it as one message, after they stop", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const { pullRequests, wakes: messages, outside } = yield* setUp("Ship the stack", facts({ checks: [check("build", "pending")] }))
+      const second = ResourceRef.cases.PullRequest.make({ owner: "o", repo: "r", number: 2 })
+
+      const secondFacts = (over: Partial<PullRequestFacts>) =>
+        ResourceFacts.cases.PullRequest.make({ facts: { ...pullRequest, ref: { owner: "o", repo: "r", number: 2 }, ...over } })
+
+      yield* outside.publish(secondFacts({ checks: [check("build", "pending")] }))
+      yield* pullRequests.register(session, ref, "owns")
+      yield* pullRequests.register(session, second, "owns")
+
+      expect((yield* pullRequests.observe(facts({ queued: true }))).woke).toBe(0)
+      expect((yield* pullRequests.observe(secondFacts({ checks: [check("build", "failure")] }))).woke).toBe(0)
+      expect(yield* outside.wakes).toEqual([])
+
+      yield* Effect.sleep("300 millis")
+      expect(yield* messages.deliverPending).toBe(2)
+
+      const [one, ...rest] = yield* outside.wakes
+      expect(rest).toEqual([])
+      expect([one?.resume, one?.screen]).toEqual([true, false])
+      expect(one?.text).toContain("Ratchet: 2 things you follow changed.")
+      expect(one?.text).toContain("pull request o/r#1:\n- It entered the merge queue.")
+      expect(one?.text).toContain("pull request o/r#2:\n- CI finished on aaaaaaa with failing required checks: build.")
+    }).pipe(Effect.provide(TestHub.layer(undefined, { quiet: "200 millis", most: "1 minute" }))),
+  ))

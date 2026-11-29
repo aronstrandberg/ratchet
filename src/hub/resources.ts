@@ -560,6 +560,7 @@ export const make = Effect.gen(function* () {
         text: wakeText(label, relevant, { title: task.title, current, said }),
         resume: level !== "note",
         screen: level === "screen",
+        gather: true,
       })
     }
 

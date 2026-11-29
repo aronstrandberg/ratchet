@@ -15,6 +15,7 @@ const wake = (over: Partial<Wake>): Wake => ({
   card: null,
   resume: true,
   screen: false,
+  gather: false,
   ...over,
 })
 

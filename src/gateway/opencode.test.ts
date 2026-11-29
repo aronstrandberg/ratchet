@@ -12,6 +12,7 @@ const wake: Wake = {
   card: null,
   resume: true,
   screen: false,
+  gather: false,
 }
 
 test("a wake-up sent again becomes the same message, and another wake-up a different one", async () => {
