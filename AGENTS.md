@@ -100,3 +100,10 @@ empty state on port 9877 against a stand-in for OpenCode on port 9878, and reads
 the real GitHub. The header of `scripts/fake-outside.ts` says how to add
 sessions and send events. Tests of the hub run on `src/hub/test-hub.ts`: the
 real services, cells in memory, the index on SQLite in memory.
+
+A cell cannot be deleted on celld yet. `ctx.storage.deleteAll()` in its entity
+object empties its tables but celld keeps the object's directory, and
+`ctx.abort()` leaves the object failing every later call with the abort's
+reason, where Cloudflare starts a fresh instance. Tried on 29 November 2026 on
+celld v0.6.3. So a resource that ended keeps its cell, and the hub does not wake
+it: the task holds how it ended, and the index its last state.

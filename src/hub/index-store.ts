@@ -218,6 +218,8 @@ export interface Interface {
   /** Writes a decision's row. A decision that was never raised has no row. */
   readonly putDecision: (id: DecisionId, state: DecisionState) => Effect.Effect<void, IndexError>
   readonly inbox: Effect.Effect<Inbox, IndexError>
+  /** What the board last showed for a resource, such as `Merged` or `Done`, or null when it has no row. */
+  readonly stateOf: (key: ResourceKey) => Effect.Effect<string | null, IndexError>
 }
 
 /** The hub's read model. */
@@ -532,7 +534,20 @@ export const make = (database: Database): Effect.Effect<Interface> =>
       }
     }).pipe(Effect.withSpan("Index.inbox"))
 
+    const stateOf = Effect.fn("Index.stateOf")(function* (key: ResourceKey) {
+      const rows = yield* run("state of", () =>
+        database.all(`SELECT state FROM resource WHERE key = '${key.replaceAll("'", "''")}'`),
+      )
+
+      const decoded = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ state: Schema.String })))(rows).pipe(
+        Effect.mapError(failed("state of")),
+      )
+
+      return decoded[0]?.state ?? null
+    })
+
     return Service.of({
+      stateOf,
       putDecision,
       inbox,
       putTask,
