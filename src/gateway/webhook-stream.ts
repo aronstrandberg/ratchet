@@ -33,6 +33,7 @@ export class WebhookStream extends DurableObject<Env> {
         prompt: "5 seconds",
         relaxed: "45 seconds",
         recheck: "30 seconds",
+        deliver: "10 seconds",
       })
 
       this.#loop = gateway.success.runPromise(listening).finally(() => {

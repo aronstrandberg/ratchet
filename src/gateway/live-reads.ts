@@ -31,6 +31,8 @@ export interface Config {
   readonly relaxed: Duration.Input
   /** How often the pull requests the hub watches are compared with the ones listened to. */
   readonly recheck: Duration.Input
+  /** How often the hub is asked to send the messages it holds. */
+  readonly deliver: Duration.Input
 }
 
 /** The most scopes the proxy takes on one stream. */
@@ -202,5 +204,16 @@ export const run = (
       }
     })
 
-    return yield* Effect.all([listening, reading], { concurrency: "unbounded", discard: true }).pipe(Effect.andThen(Effect.never))
+    // The hub holds a burst of changes for a session until it goes quiet. Asking it often sends a held burst
+    // soon after it ends, where the minute's reading would send it up to a minute later.
+    const delivering = Effect.gen(function* () {
+      while (true) {
+        yield* Effect.sleep(config.deliver)
+        yield* hub.deliverWakes.pipe(Effect.catch((failure) => failed(failure.message)))
+      }
+    })
+
+    return yield* Effect.all([listening, reading, delivering], { concurrency: "unbounded", discard: true }).pipe(
+      Effect.andThen(Effect.never),
+    )
   })

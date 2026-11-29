@@ -83,7 +83,7 @@ const listening = <A>(act: (held: Effect.Success<typeof outside>, status: Ref.Re
     Effect.gen(function* () {
       const held = yield* outside
       const status = yield* Ref.make(LiveReads.idle)
-      const config = { repos: ["lovablelabs/lovable"], prompt: 0, relaxed: "1 minute", recheck: "50 millis" } as const
+      const config = { repos: ["lovablelabs/lovable"], prompt: 0, relaxed: "1 minute", recheck: "50 millis", deliver: "1 minute" } as const
       const running = LiveReads.run(status, config).pipe(Effect.provide(held.layer))
 
       return yield* Effect.raceFirst(running, act(held, status))
