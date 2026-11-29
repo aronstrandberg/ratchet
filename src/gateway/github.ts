@@ -376,7 +376,7 @@ export const make = (config: Config): Effect.Effect<Interface, never, HttpClient
         (node) => node.state === "MERGED" && node.mergeCommit?.oid === ref.commit,
       )
 
-      if (commit?.committedDate === undefined || pullRequest === undefined) return yield* new CommitNotMerged(ref)
+      if (commit?.committedDate === undefined || pullRequest === undefined) return yield* new CommitNotMerged({ owner: ref.owner, repo: ref.repo, commit: ref.commit })
 
       const merge = {
         title: commit.messageHeadline ?? "",

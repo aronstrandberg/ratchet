@@ -12,6 +12,8 @@ const sparse = 3
 /** How the reading of watched resources is doing. */
 export interface PollerStatus {
   readonly polls: number
+  /** Resources the last round read, of those it watched. */
+  readonly read: number
   readonly watched: number
   /** Resources the last round could not read or report. */
   readonly failed: number
@@ -27,7 +29,9 @@ export interface PollerStatus {
  * belongs to its class name. An alarm drives it, so it survives a restart.
  */
 export class GitHubPoller extends DurableObject<Env> {
-  #status: PollerStatus = { polls: 0, watched: 0, failed: 0, lastError: null }
+  #status: PollerStatus = { polls: 0, watched: 0, read: 0, failed: 0, lastError: null }
+  /** When each resource was last read, by key. A restart starts it afresh, so every resource is read soon. */
+  readonly #lastRead = new Map<string, number>()
 
   /** Arms the next round if none is armed, and reports the last one. */
   async ensure(): Promise<PollerStatus> {
@@ -55,9 +59,10 @@ export class GitHubPoller extends DurableObject<Env> {
       .catch(() => [])
 
     const heard = new Set(polls % sparse === 0 ? [] : covered)
-    const round = await gateway.success.runPromise(Effect.result(ResourcePoll.round(heard)))
+    // A round ends in time for the next alarm, and the next one takes up where it stopped.
+    const round = await gateway.success.runPromise(Effect.result(ResourcePoll.round(heard, this.#lastRead, "40 seconds")))
     this.#status = Result.isSuccess(round)
-      ? { polls, watched: round.success.watched, failed: round.success.failed, lastError: null }
+      ? { polls, watched: round.success.watched, read: round.success.read, failed: round.success.failed, lastError: null }
       : { ...this.#status, polls, lastError: String(round.failure).slice(0, 500) }
   }
 }

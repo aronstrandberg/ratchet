@@ -9,6 +9,7 @@ import * as HubReports from "./hub-reports.ts"
 import * as IncidentIo from "./incident-io.ts"
 import * as Linear from "./linear.ts"
 import * as LiveReads from "./live-reads.ts"
+import * as ResourcePoll from "./resource-poll.ts"
 import * as WebhookProxy from "./webhook-proxy.ts"
 
 const pullRequest = (number: number) => ResourceRef.cases.PullRequest.make({ owner: "lovablelabs", repo: "lovable", number })
@@ -148,4 +149,35 @@ test("when the hub watches another pull request, the stream is opened again with
     ["lovablelabs/lovable#1", "lovablelabs/lovable#2"],
     ["lovablelabs/lovable#2", "lovablelabs/lovable#3"],
   ])
+})
+
+test("a resource whose read dies leaves the round to read the ones after it", async () => {
+  const [round, reported] = await Effect.runPromise(
+    Effect.gen(function* () {
+      const held = yield* outside
+      const builds = ResourceRef.cases.CommitBuilds.make({ owner: "lovablelabs", repo: "lovable", commit: "a".repeat(40) })
+      yield* Ref.set(held.watched, [builds, pullRequest(1)])
+
+      return [yield* ResourcePoll.round(new Set(), new Map(), "1 minute").pipe(Effect.provide(held.layer)), yield* Ref.get(held.reported)] as const
+    }),
+  )
+
+  expect(round).toEqual({ watched: 2, read: 2, failed: 1 })
+  expect(reported).toEqual(["lovablelabs/lovable#1"])
+})
+
+test("a round reads the least recently read first, and none once its time is up", async () => {
+  const [spent, ordered] = await Effect.runPromise(
+    Effect.gen(function* () {
+      const held = yield* outside
+      const lastRead = new Map([["lovablelabs/lovable#1", 5]])
+      const spent = yield* ResourcePoll.round(new Set(), new Map(), 0).pipe(Effect.provide(held.layer))
+      yield* ResourcePoll.round(new Set(), lastRead, "1 minute").pipe(Effect.provide(held.layer))
+
+      return [spent, yield* Ref.get(held.reported)] as const
+    }),
+  )
+
+  expect(spent).toEqual({ watched: 2, read: 0, failed: 0 })
+  expect(ordered).toEqual(["lovablelabs/lovable#2", "lovablelabs/lovable#1"])
 })
