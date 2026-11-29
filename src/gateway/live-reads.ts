@@ -147,7 +147,8 @@ export const run = (
           failures = ended === null ? 0 : failures + 1
 
           if (ended !== null) yield* failed(ended)
-          // The proxy closes a connection about every ten minutes. A refused one is tried less and less often.
+          // A connection ends every 100 seconds, and the next one takes the stream up after the last frame. A
+          // refused one is tried less and less often.
           yield* Effect.sleep(ended === null ? "1 second" : `${Math.min(2 ** failures, 60)} seconds`)
         }
       })

@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Context, Duration, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { causeText } from "../failure.ts"
 import * as SignIns from "./sign-ins.ts"
@@ -16,6 +16,8 @@ export class ProxyUnavailable extends Schema.TaggedError<ProxyUnavailable>()("Pr
 /** Where the webhook proxy is, such as `https://lov-webhook-proxy.lovable.app`. */
 export interface Config {
   readonly url: string
+  /** How long one connection is held; 100 seconds unless a test says otherwise. */
+  readonly lifetime?: Duration.Input
 }
 
 /**
@@ -51,8 +53,8 @@ export interface Interface {
   /**
    * One connection to the stream of the scopes given, each `owner/repo#number`, taken up after `cursor`.
    *
-   * It ends when the proxy closes it, which it does about every ten minutes, and when nothing is heard for
-   * 45 seconds. A cursor older than what the proxy keeps is answered with a `Gap`.
+   * It ends after 100 seconds, before celld's limit on an outbound request ends it with a failure, when the
+   * proxy closes it, and when nothing is heard for 45 seconds. A cursor older than what the proxy keeps is answered with a `Gap`.
    */
   readonly frames: (
     scopes: ReadonlyArray<string>,
@@ -86,6 +88,13 @@ const events = [
 
 /** The proxy sends a heartbeat every 15 seconds, so a connection that is silent this long is dead. */
 const silence = "45 seconds"
+
+/**
+ * How long one connection is held. celld ends every outbound request after 120 seconds unless
+ * `CELLD_FETCH_TIMEOUT_S` says otherwise, and a request it ends fails mid-stream. So the gateway ends a
+ * connection first, and the next one takes the stream up after the last frame heard.
+ */
+const lifetime: Duration.Input = "100 seconds"
 
 const Sent = Schema.Struct({
   id: Schema.String,
@@ -198,6 +207,7 @@ export const make = (config: Config): Effect.Effect<Interface, never, HttpClient
         Stream.splitLines,
         Stream.mapAccum(() => blank, readLine),
         Stream.timeout(silence),
+        Stream.interruptWhen(Effect.sleep(config.lifetime ?? lifetime)),
       )
 
     return Service.of({ frames })
