@@ -357,6 +357,9 @@ Differences from the design above, found while building:
 - The first observation of a pull request reports no changes. A session that
   registers a pull request whose CI already failed has to read that itself, with
   `pr_list`.
+- A build created, or a run last changed, more than a day before the hub reads
+  it reports no failure. The hub did not read it while it followed it, so the
+  failure is history.
 - The index is written by the code that applies a fact, after the cell answers.
   A failed write leaves a stale row until the task changes again.
 - A snapshot of 146 sessions takes about 40 seconds on a clean start, because

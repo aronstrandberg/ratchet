@@ -433,7 +433,7 @@ export const make = Effect.gen(function* () {
             label: named,
             standing: commitBuildsStanding(after),
             version: "",
-            notices: CommitBuilds.changes(before, after).map((change) => ({
+            notices: CommitBuilds.changes(before, after, at).map((change) => ({
               tag: change._tag,
               text: CommitBuilds.describe(change),
               attention: (relation: Relation) => CommitBuilds.attention(relation, change),
@@ -478,7 +478,7 @@ export const make = Effect.gen(function* () {
             label: named,
             standing: commitRunsStanding(after),
             version: "",
-            notices: CommitRuns.changes(before, after).map((change) => ({
+            notices: CommitRuns.changes(before, after, at).map((change) => ({
               tag: change._tag,
               text: CommitRuns.describe(change),
               attention: (relation: Relation) => CommitRuns.attention(relation, change),

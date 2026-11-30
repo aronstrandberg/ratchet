@@ -47,6 +47,9 @@ const quietFor = 15 * 60_000
 /** How long after the newest run was created the hub stops following runs that nobody confirms. */
 const giveUpAfter = 7 * 24 * 60 * 60_000
 
+/** How long after a run last changed its failure or end is still news. */
+const newsFor = 24 * 60 * 60_000
+
 const over = new Set(["FINISHED", "FAILED", "DISCARDED", "CANCELED", "STOPPED", "SKIPPED"])
 const dropped = new Set(["DISCARDED", "CANCELED", "STOPPED"])
 const isOver = (run: Run) => over.has(run.state)
@@ -152,9 +155,10 @@ export const outcomeOf = (state: CommitRunsState): Outcome | null => (isSettled(
  * A stack has one run at a time, and which run that is can change: a skipped run gives way to the next one,
  * and a failed run to its retry. So the two observations are compared stack by stack. The first observation
  * reports a run that waits or failed already: the hub follows a merged pull request's runs itself, so no
- * session reads their state when they are attached.
+ * session reads their state when they are attached. A run that failed or was dropped more than a day before
+ * `at` is history, not news: the hub did not read the runs while it followed them.
  */
-export const changes = (before: CommitRunsState, after: CommitRunsState): ReadonlyArray<Change> => {
+export const changes = (before: CommitRunsState, after: CommitRunsState, at: number): ReadonlyArray<Change> => {
   if (isUnseen(after)) return []
   const found: Array<Change> = []
   const known = new Map(runsOf(before).map((run) => [run.stack, run]))
@@ -168,9 +172,11 @@ export const changes = (before: CommitRunsState, after: CommitRunsState): Readon
       found.push(Change.cases.RunWaits.make({ stack, url, approval: run.state !== "UNCONFIRMED", delta: run.delta }))
     }
 
-    if (hasFailed(run) && !(same !== undefined && hasFailed(same))) found.push(Change.cases.RunFailed.make({ stack, url }))
+    const fresh = at - run.updatedAt < newsFor
 
-    if (isDropped(run) && !(same !== undefined && isDropped(same))) {
+    if (fresh && hasFailed(run) && !(same !== undefined && hasFailed(same))) found.push(Change.cases.RunFailed.make({ stack, url }))
+
+    if (fresh && isDropped(run) && !(same !== undefined && isDropped(same))) {
       found.push(Change.cases.RunDropped.make({ stack, url, state: run.state }))
     }
 

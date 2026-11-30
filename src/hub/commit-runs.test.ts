@@ -36,9 +36,10 @@ const observe = (...observations: ReadonlyArray<{ readonly at: number; readonly 
       const all: Array<ReadonlyArray<string>> = []
 
       for (const observation of observations) {
-        const event = CommitRunsEvent.Observed({ facts: observation.facts, at: created + observation.at * minute })
+        const at = created + observation.at * minute
+        const event = CommitRunsEvent.Observed({ facts: observation.facts, at })
         const next: CommitRunsState = yield* Machine.replay(commitRunsMachine, [event], { from: state })
-        all.push(changes(state, next).map(describe))
+        all.push(changes(state, next, at).map(describe))
         state = next
       }
 
