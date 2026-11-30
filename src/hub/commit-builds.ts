@@ -148,9 +148,10 @@ export const outcomeOf = (state: CommitBuildsState): Outcome | null => (isSettle
  * to the next one, and a failed build to its rebuild. So the two observations are compared pipeline by
  * pipeline. Unlike other kinds of resource, the first observation reports a build that has failed already:
  * the hub follows a merged pull request's builds itself, so no session reads their state when they are
- * attached.
+ * attached. A failed build created more than a day before `at` is history, not news: the hub did not read the
+ * builds while it followed them, and a session has nothing left to do about it.
  */
-export const changes = (before: CommitBuildsState, after: CommitBuildsState): ReadonlyArray<Change> => {
+export const changes = (before: CommitBuildsState, after: CommitBuildsState, at: number): ReadonlyArray<Change> => {
   if (isUnseen(after)) return []
   const found: Array<Change> = []
   const known = new Map(buildsOf(before).map((build) => [build.pipeline, build]))
@@ -159,7 +160,7 @@ export const changes = (before: CommitBuildsState, after: CommitBuildsState): Re
     const earlier = known.get(build.pipeline)
     const failedBefore = earlier !== undefined && hasFailed(earlier)
 
-    if (hasFailed(build) && !(failedBefore && earlier.id === build.id)) {
+    if (hasFailed(build) && !(failedBefore && earlier.id === build.id) && at - build.createdAt < giveUpAfter) {
       const { pipeline, number, url } = build
       const shared = build.commit !== after.commit
       found.push(Change.cases.BuildFailed.make({ pipeline, number, jobs: build.failedJobs, url, shared }))

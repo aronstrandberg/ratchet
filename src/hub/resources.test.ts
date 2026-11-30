@@ -354,6 +354,18 @@ test("the owner of a commit's builds is woken when one fails, told what the comm
     }),
   ))
 
+test("a build that failed days before the hub first read it wakes nobody", () =>
+  run(
+    Effect.gen(function* () {
+      const { pullRequests: resources, outside } = yield* setUp("Speed up the build", builds("running"))
+      yield* resources.register(session, buildsRef, "owns")
+
+      const old = yield* resources.observe(builds("failed", 3 * 24 * 60, ["test"]))
+      expect(old).toEqual({ changes: ["Settled"], woke: 0 })
+      expect(yield* outside.wakes).toEqual([])
+    }),
+  ))
+
 test("the builds and the runs of a pull request's merge commit are followed by its owner once it merges, and by nobody who waits on it", () =>
   run(
     Effect.gen(function* () {
