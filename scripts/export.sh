@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Saves what Ratchet knows that OpenCode does not: the tasks, the resources they follow and what sessions
-# reported about their work. scripts/import.sh puts it back into a Ratchet that starts from empty state.
+# Saves what Ratchet knows that OpenCode does not: the tasks, the resources they follow, what sessions
+# reported about their work, and the decisions that wait for an answer. scripts/import.sh puts it back into a Ratchet that starts from empty state.
 #
 #   scripts/export.sh [directory]     default: ~/.local/share/ratchet/export-<date>
 set -euo pipefail
@@ -9,6 +9,7 @@ out="${1:-${XDG_DATA_HOME:-$HOME/.local/share}/ratchet/export-$(date +%Y%m%d-%H%
 mkdir -p "$out"
 curl --silent --fail --max-time 120 "$url/tree" > "$out/tree.json"
 curl --silent --fail --max-time 120 "$url/resources" > "$out/resources.json"
+curl --silent --fail --max-time 120 "$url/inbox" > "$out/inbox.json"
 # The tasks sessions started themselves, parents before children, each with how to start it again: as a
 # child of the task its session is on by then, or as a sibling of it. A session is on its first task to begin
 # with, and on each task it starts from then on.
@@ -25,4 +26,4 @@ jq -r '
       | .lines += ["\($task.id) \(if $task.parent == $current then "child" elif $task.parent == $parent[$current] then "sibling" else "child" end)"]
       | .on[$session] = $task.id)
   | .lines[]' "$out/tree.json" > "$out/started.txt"
-echo "export: $(jq '[.. | objects | select(.id?)] | length' "$out/tree.json") tasks, $(jq length "$out/resources.json") resources, $(wc -l < "$out/started.txt") started tasks in $out"
+echo "export: $(jq '[.. | objects | select(.id?)] | length' "$out/tree.json") tasks, $(jq length "$out/resources.json") resources, $(wc -l < "$out/started.txt") started tasks, $(jq '.waiting | length' "$out/inbox.json") open decisions in $out"

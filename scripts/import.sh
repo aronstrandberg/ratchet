@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Puts back what a Ratchet with empty state cannot learn from OpenCode: the tasks sessions started, and the
-# resources tasks follow with the work status sessions reported. It reads an export from scripts/export.sh
+# Puts back what a Ratchet with empty state cannot learn from OpenCode: the tasks sessions started, the
+# resources tasks follow with the work status sessions reported, and the open decisions. It reads an export from scripts/export.sh
 # and calls the session tools as each session.
 #
 #   scripts/import.sh <directory>
@@ -52,3 +52,10 @@ while read -r task placement; do
   echo "started $(jq -r .title <<<"$row") ($placement): $(call task_start "{\"title\":$(jq -c .title <<<"$row"),\"relation\":\"$placement\"}" "$session" | jq -r '.task.id // .error')"
   follow "$task" "$session"
 done < "$export_dir/started.txt"
+
+# Each open decision is raised again by the session that raised it, on that session's current task, with a new ID.
+if [ -f "$export_dir/inbox.json" ]; then
+  jq -c '.waiting[]' "$export_dir/inbox.json" | while read -r decision; do
+    echo "decision $(jq -r .id <<<"$decision"): $(call decision_raise "$(jq -c .spec <<<"$decision")" "$(jq -r .session <<<"$decision")")"
+  done
+fi
