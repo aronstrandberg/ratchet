@@ -30,7 +30,7 @@ umask 077
   # Without a token the scratch Ratchet starts, and reading a pull request fails.
   if [ -f "$secrets" ]; then grep '^GITHUB_TOKEN=' "$secrets" || echo "GITHUB_TOKEN=none"; else echo "GITHUB_TOKEN=none"; fi
 } > .dev.vars
-rm -rf .celld
+rm -rf .wrangler/scratch
 
 # Signs the scratch Ratchet in to the stand-ins for Linear, incident.io, Buildkite, Spacelift and the webhook
 # proxy once it answers. The stand-in approves
@@ -44,5 +44,4 @@ rm -rf .celld
   echo "scratch: signed in: $(curl --silent --max-time 20 "http://127.0.0.1:$port/gateway/sign-ins")"
 ) &
 
-# No file watching: this machine runs close to the kernel's limit on file watches. Start it again after a change.
-CELLD_ESBUILD="$PWD/node_modules/@esbuild/linux-x64/bin/esbuild" celld dev . --port "$port" --no-watch
+exec node_modules/.bin/wrangler dev --ip 127.0.0.1 --port "$port" --persist-to .wrangler/scratch --show-interactive-dev-session=false

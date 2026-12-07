@@ -6,20 +6,20 @@ and threads each task touches, and wakes the session or person who acts next.
 The design is in [docs/design.md](docs/design.md). So far it mirrors the
 OpenCode session tree into tasks.
 
-It runs on [celld](https://celld.dev) on my dev VM, written in TypeScript with
-Effect v4: `hub` holds the tasks as typed actors, and `gateway` holds every
-connection to the outside.
+It runs in [workerd](https://github.com/cloudflare/workerd), through
+`wrangler dev`, on my dev VM, written in TypeScript with Effect v4: `hub` holds
+the tasks as typed actors, and `gateway` holds every connection to the outside.
 
 ## Run it
 
-Needs `celld` (v0.6.3) and `bun` on `PATH`, and a running OpenCode service.
+Needs `bun` and `node` on `PATH`, and a running OpenCode service. `bun install`
+brings Wrangler and workerd.
 
 The service runs from its own checkout, `~/.local/share/ratchet/live`, so an
 edit in a working checkout never reaches the sessions that call it. A systemd
-user unit, `ratchet.service`, runs `celld dev --no-watch` there on
-`http://127.0.0.1:9876`. The unit is in `nix/ratchet.nix` of my dotfiles. It
-takes no file watches, because the machine runs close to the kernel's limit on
-them, so a deploy restarts it.
+user unit, `ratchet.service`, runs `bun run dev` there on
+`http://127.0.0.1:9876`. The unit is in `nix/ratchet.nix` of my dotfiles. A
+deploy restarts it.
 
 ```sh
 scripts/deploy.sh   # move the service to origin/main, after the checks pass here
@@ -56,7 +56,7 @@ followed.
 | `GET /gateway/sign-ins/<system>/login` | Starts a sign-in to `webhook-proxy`, `linear`, `incident-io`, `buildkite` or `spacelift`, and returns the address to open in a browser |
 | `GET /gateway/sign-ins/<system>/callback` | Finishes the sign-in. The browser is sent here, on the machine Ratchet runs on |
 
-State lives in `.celld/dev` of the service's checkout.
+State lives in `.wrangler/state` of the service's checkout.
 
 `scripts/scratch.sh` runs a scratch Ratchet with empty state against a stand-in
 for OpenCode, for trying a change end to end before it is deployed.

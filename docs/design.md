@@ -16,12 +16,12 @@ The first iteration runs: the session tree is mirrored into tasks. See
 | Topic | Decision |
 | --- | --- |
 | Build or reuse | Build our own, in this private repo |
-| Programming model | Cloudflare Workers and Durable Objects, on celld, from the start |
+| Programming model | Cloudflare Workers and Durable Objects, from the start |
 | Where it runs | Local on the dev VM. Nothing on shared Lovable infra for now |
 | Language | TypeScript with Effect v4. Every record is a tagged union |
 | Logic | State machines with `effect-machine` |
 | Unit of work | A task. Tasks form a tree. Tasks and sessions are many to many, a session works on one task at a time, and forking a session forks the task by default |
-| Runtime mode | `celld dev`, with its local store |
+| Runtime mode | workerd through `wrangler dev`, with its local SQLite state. celld until 7 December 2026 |
 | GitHub credential | A fine-grained token to start |
 | External systems | Reached only as APIs, in and out of the gateway worker, OpenCode included. No `gh`, `lov` or other local CLI. The hub worker does no outbound I/O |
 | Telemetry | OpenTelemetry traces for everything, OpenCode's included, through a collector that is local and ours alone, stored in a local ClickHouse |
@@ -38,7 +38,7 @@ flowchart LR
     LN[Linear API]
     MC[Slack, incident.io]
   end
-  subgraph celld[celld on the VM]
+  subgraph workerd[workerd on the VM]
     subgraph hub[hub worker]
       API[fetch: MCP tools, panel RPC]
       T[Task cells]
@@ -252,16 +252,18 @@ session tools, so that step waits until the gateway has run for a while.
 
 - `@effect/platform-cloudflare` has a Wrangler path: a worker re-exports four
   Durable Object classes, binds them in `wrangler.jsonc`, and Effect Cluster
-  entities then run one per object. celld deploys Wrangler projects. Marked
-  experimental, added in 4.1.3. Not tried on celld.
+  entities then run one per object. Marked experimental, added in 4.1.3.
 - `effect-machine/cluster` turns a machine into an entity with typed `send`,
   `ask` and `watch`, and journals each event.
 - The same package has a persisted queue and a workflow engine on Durable
   Objects, for the outbox and for timers.
-- Ratchet runs under `celld dev`, which keeps state in a local store. A real
-  celld node needs a cloud bucket.
-- A lone node waits for its store on every write.
-- celld v0.6.2 is beta. Some upgrades need the node stopped.
+- Ratchet runs in workerd under `wrangler dev`, which keeps one SQLite file for
+  each Durable Object in `.wrangler/state`, and D1 in a SQLite file beside them.
+  Ratchet ran on celld until 7 December 2026. celld's local store kept every
+  write's history: it reached 3.3 GB and 190,112 history files for about 3,000
+  objects, a cell read took 30 to 75 seconds, a restart took minutes, and a cell
+  could not be deleted. workerd keeps no history beside an object's file.
+- D1 comes from Wrangler's local layer, Miniflare, not from workerd itself.
 - `@opencode/plugin` pins `effect` 4.1.0 and the cells need 4.1.4 or later. The
   Desktop panel's plugin calls the hub over HTTP and shares only schemas.
 - Alchemy deploys to Cloudflare's API and has nothing to manage while everything
@@ -270,12 +272,11 @@ session tools, so that step waits until the gateway has run for a while.
 ## Telemetry
 
 One OpenTelemetry Collector on the VM, started by Nix, receiving OTLP on
-loopback from three senders: the cells (`effect/observability`), celld itself
-(`CELLD_OTEL=http://127.0.0.1:4318`) and OpenCode (the standard
-`OTEL_EXPORTER_OTLP_*` variables, which its binary references; undocumented and
-untested). Cluster envelopes carry trace and span IDs, so one trace follows an
-event across cells. The collector writes to a ClickHouse on the VM, so a session
-can query traces with SQL.
+loopback from two senders: the cells (`effect/observability`) and OpenCode (the
+standard `OTEL_EXPORTER_OTLP_*` variables, which its binary references;
+undocumented and untested). Cluster envelopes carry trace and span IDs, so one
+trace follows an event across cells. The collector writes to a ClickHouse on the
+VM, so a session can query traces with SQL.
 
 ## First iteration
 
@@ -284,7 +285,7 @@ and sends session facts to the hub. The hub makes a task for each session and a
 child task for each fork, tracks `Active` and `Waiting` from execution events,
 writes the task ID into session metadata, survives a restart, answers one query
 that returns the tree, and traces all of it to the local collector. This touches
-celld, both workers and the binding between them, the cluster classes,
+the runtime, both workers and the binding between them, the cluster classes,
 `effect-machine`, an outbound stream, OpenCode's API and telemetry, and no other
 provider. The second iteration adds the GitHub adapter.
 
@@ -292,7 +293,7 @@ provider. The second iteration adds the GitHub adapter.
 
 | Piece | State |
 | --- | --- |
-| Task and session cells | Each is an `effect-machine` machine run as an Effect Cluster entity, one Durable Object each, under `celld dev` |
+| Task and session cells | Each is an `effect-machine` machine run as an Effect Cluster entity, one Durable Object each, in workerd |
 | Task state | `NeedsMe`, `Working`, `Watching` or `Idle`, from running sessions, running subagents, and open forms and permission requests |
 | Cell persistence | `src/hub/persistence.ts` keeps each machine's journal in its own object's SQLite, and folds it into a snapshot past 50 events on a wake or 200 on an append |
 | Gateway OpenCode adapter | One Durable Object holds the event stream, subscribed to lifecycle, form and permission events only. An alarm reconnects it after a restart. Each connect starts with a snapshot of all sessions |
@@ -302,7 +303,7 @@ provider. The second iteration adds the GitHub adapter.
 | Session tools | The hub serves MCP at `/mcp` with Effect's `McpServer`, request-scoped, over the 2026-07-28 protocol. Task tools: `task_current`, `task_start`, `task_fork`, `subagent_declare`. Pull request tools: `pr_register`, `pr_set_status`, `pr_list`, `pr_unregister`. A tool takes the calling session from the request metadata OpenCode sends |
 | Pull requests | A session attaches a pull request to its task with a relation: `owns`, `waits_on` or `context`. A `PullRequest` cell holds what GitHub last said and which tasks follow it. `src/hub/pull-request.ts` turns two observations into typed changes, with CI reporting at most its first failure and its end per head. A pull request stays with its task when the session starts another one: a session remembers its earlier tasks, and the `pr_*` tools look through all of them |
 | GitHub adapter | `src/gateway/github.ts` reads a pull request in one GraphQL call, with a classic token. A Durable Object reads every followed, open pull request once a minute |
-| Webhook proxy stream | The gateway listens to the webhook proxy for the watched pull requests of `lovablelabs/lovable`, with the token of its sign-in. `src/gateway/webhook-proxy.ts` is one connection, as typed frames. `src/gateway/live-reads.ts` holds a stream per 20 pull requests, ends each connection after 100 seconds (celld ends an outbound request after 120 seconds with a failure) and opens it again at once, opens it again when the watched pull requests change, and takes it up after the last frame it heard. A frame has its pull request read from GitHub five seconds later. A check that passed has it read 45 seconds later, because it matters only when it is the last one. A gap has every pull request of the stream read. The minute's reading goes on for everything the proxy does not cover, and reads a covered pull request every third minute: a commit status names no pull request, and a frame can be missed. `GET /gateway/webhooks` says which pull requests are covered and what stops the listening |
+| Webhook proxy stream | The gateway listens to the webhook proxy for the watched pull requests of `lovablelabs/lovable`, with the token of its sign-in. `src/gateway/webhook-proxy.ts` is one connection, as typed frames. `src/gateway/live-reads.ts` holds a stream per 20 pull requests, opens it again at once when the proxy ends it, opens it again when the watched pull requests change, and takes it up after the last frame it heard. A frame has its pull request read from GitHub five seconds later. A check that passed has it read 45 seconds later, because it matters only when it is the last one. A gap has every pull request of the stream read. The minute's reading goes on for everything the proxy does not cover, and reads a covered pull request every third minute: a commit status names no pull request, and a frame can be missed. `GET /gateway/webhooks` says which pull requests are covered and what stops the listening |
 | Wake-ups | A change that a task can act on becomes a message in the task's outbox. The hub hands it to the gateway, which admits it to the session as a synthetic message, and the message leaves the outbox once OpenCode has it. `WAKE_SESSIONS` limits which sessions are woken, and is empty by default |
 | Work status | `pr_set_status` records what a session says about its work on a pull request. `waiting-user` turns the task to `NeedsMe`, until the pull request merges or closes: an attachment records how its resource ended, and its status no longer counts after that |
 | Checks | oxlint with the vendored anti-slop rules, rumdl, `tsc` and the tests, run by lefthook before each commit. The standards are the skills in `.agents/skills` |
@@ -321,9 +322,8 @@ provider. The second iteration adds the GitHub adapter.
 
 Differences from the design above, found while building:
 
-- `celld dev` runs one script. The hub and the gateway are two entrypoints of
-  that script, bound to each other with service bindings. They become two
-  deployments on a real celld node.
+- The hub and the gateway are two entrypoints of one Worker, bound to each other
+  with service bindings.
 - A trace does not cross cells yet. Spans inside an entity's Durable Object
   start a new trace, and so does the hub when the gateway calls it. The trace
   context has to be passed along by hand.
@@ -336,7 +336,7 @@ Differences from the design above, found while building:
   folding deletes them. So a state or an event that gains a field gives it a
   decoding default, and `src/hub/stored-state.test.ts` holds one stored shape
   for each such field. Keeping the whole journal would lift this limit.
-- A second `celld dev` against the same OpenCode service would write to the same
+- A second Ratchet against the same OpenCode service would write to the same
   sessions. `scripts/scratch.sh` runs a scratch Ratchet against a stand-in for
   OpenCode instead, so a change is tried end to end before the running service
   gets it.
