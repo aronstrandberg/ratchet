@@ -91,9 +91,10 @@ tasks and what they follow, the unit stops, `.wrangler/state` in the service's
 checkout moves aside, the unit starts with `WAKE_SESSIONS=` empty,
 `scripts/import.sh <directory>` puts the export back, and the unit restarts with
 the wake setting restored. Tasks that sessions started get new IDs. Open
-questions and wake-ups not yet delivered are lost. The sign-ins are cells too,
-so every system is signed out: the user signs in again before the import, or the
-builds and runs of merged pull requests are not registered.
+decisions are raised again, with new IDs; wake-ups not yet delivered are lost.
+The sign-ins are cells too, so every system is signed out: the user signs in
+again before the import, or the builds and runs of merged pull requests are not
+registered.
 
 To try a change end to end, run `scripts/scratch.sh`. It starts a Ratchet with
 empty state on port 9877 against a stand-in for OpenCode on port 9878, and reads
