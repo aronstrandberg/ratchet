@@ -148,7 +148,7 @@ const tables = (sql: SqlClient.SqlClient) =>
   ])
 
 /**
- * Stores each machine's snapshot and journal in the SQLite database `database` resolves to: on celld, the
+ * Stores each machine's snapshot and journal in the SQLite database `database` resolves to: in the Worker, the
  * database of the Durable Object that runs the machine.
  *
  * The journal is the record of what the cell accepted. A snapshot is the journal up to a version folded into
@@ -169,7 +169,7 @@ export const layerSqlite = (
   }
 
   const entity = (key: PersistenceKey) => `${key.entityType}/${key.entityId}`
-  // On celld the database exists only inside an entity's Durable Object, so each call resolves it.
+  // The database exists only inside an entity's Durable Object, so each call resolves it.
   const client = Effect.tap(database, tables)
 
   const pending = (sql: SqlClient.SqlClient, key: PersistenceKey) =>

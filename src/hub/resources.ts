@@ -637,7 +637,7 @@ export const make = Effect.gen(function* () {
     const task = yield* followerOrFail(session, key)
     const ended = (yield* attachmentsOf(task)).some((attachment) => attachment.resource === key && attachment.ended !== null)
 
-    // An ended resource's cell needs no word of it: waking the cell would only cost celld's time.
+    // An ended resource's cell needs no word of it: waking the cell would only cost time.
     if (ended) yield* cells.sendTask(task, TaskEvent.Detached({ resource: key }))
     else yield* detach(task, ref)
 

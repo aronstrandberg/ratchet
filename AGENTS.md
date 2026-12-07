@@ -4,10 +4,10 @@ Tracks OpenCode work as a tree of tasks, follows the pull requests and other
 resources each task touches, and wakes the session or person who acts next. The
 design, what is built and what is open are in [docs/design.md](docs/design.md).
 
-TypeScript with Effect v4, run by `celld dev`. `src/hub` holds tasks, sessions
-and pull requests as `effect-machine` machines, one cell each. `src/gateway`
-holds every connection to the outside: OpenCode and GitHub. `src/protocol` holds
-what the two say to each other.
+TypeScript with Effect v4, run in workerd by `wrangler dev`. `src/hub` holds
+tasks, sessions and pull requests as `effect-machine` machines, one cell each.
+`src/gateway` holds every connection to the outside: OpenCode and GitHub.
+`src/protocol` holds what the two say to each other.
 
 ## Layout
 
@@ -78,25 +78,22 @@ not turn a rule off, lower its severity or add a cast to pass.
 Every OpenCode session on this machine calls the Ratchet at
 `http://127.0.0.1:9876`. It runs from its own checkout, not this one, and
 `scripts/deploy.sh` moves it to `origin/main` and restarts its unit,
-`ratchet.service`. Do not start a second `celld dev` against the same OpenCode
+`ratchet.service`. Do not start a second Ratchet against the same OpenCode
 service or on the same state directory: two of them write to the same sessions
-and corrupt each other's leases.
+and to the same SQLite files.
 
-A restart is not free. Every cell wakes again from celld's local store, which
-takes minutes while that store is large, and tool calls from sessions time out
-meanwhile. So deploy once for several changes, not once per change. celld's
-messages are in `~/.local/state/ratchet/celld.log`.
+State is in `.wrangler/state` of the service's checkout: one SQLite file for
+each Durable Object, and the index in D1. The runtime's messages are in
+`~/.local/state/ratchet/ratchet.log`.
 
-celld's local store only grows, and cells wake more slowly as it does. When the
-store is too large to wake from, or its state is damaged, start from empty
-state: `scripts/export.sh` saves the tasks and what they follow, the unit stops,
-`.celld` in the service's checkout moves aside, the unit starts with
-`WAKE_SESSIONS=` empty, `scripts/import.sh <directory>` puts the export back,
-and the unit restarts with the wake setting restored. Tasks that sessions
-started get new IDs. Open questions and wake-ups not yet delivered are lost. The
-sign-ins are cells too, so every system is signed out: the user signs in again
-before the import, or the builds and runs of merged pull requests are not
-registered.
+When the state is damaged, start from empty state: `scripts/export.sh` saves the
+tasks and what they follow, the unit stops, `.wrangler/state` in the service's
+checkout moves aside, the unit starts with `WAKE_SESSIONS=` empty,
+`scripts/import.sh <directory>` puts the export back, and the unit restarts with
+the wake setting restored. Tasks that sessions started get new IDs. Open
+questions and wake-ups not yet delivered are lost. The sign-ins are cells too,
+so every system is signed out: the user signs in again before the import, or the
+builds and runs of merged pull requests are not registered.
 
 To try a change end to end, run `scripts/scratch.sh`. It starts a Ratchet with
 empty state on port 9877 against a stand-in for OpenCode on port 9878, and reads
@@ -104,9 +101,7 @@ the real GitHub. The header of `scripts/fake-outside.ts` says how to add
 sessions and send events. Tests of the hub run on `src/hub/test-hub.ts`: the
 real services, cells in memory, the index on SQLite in memory.
 
-A cell cannot be deleted on celld yet. `ctx.storage.deleteAll()` in its entity
-object empties its tables but celld keeps the object's directory, and
-`ctx.abort()` leaves the object failing every later call with the abort's
-reason, where Cloudflare starts a fresh instance. Tried on 29 November 2026 on
-celld v0.6.3. So a resource that ended keeps its cell, and the hub does not wake
-it: the task holds how it ended, and the index its last state.
+A resource that ended keeps its cell, and the hub does not wake it: the task
+holds how it ended, and the index its last state. workerd empties an object on
+`ctx.storage.deleteAll()` and leaves a 4 KB file, and the object takes writes
+again afterwards, so ended cells can be deleted; the hub does not do it yet.

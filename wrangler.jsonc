@@ -24,9 +24,10 @@
     { "tag": "v3", "new_sqlite_classes": ["GitHubPoller"] },
     { "tag": "v4", "new_sqlite_classes": ["ProxySignIn"] },
     { "tag": "v5", "new_sqlite_classes": ["SignIn"] },
-    { "tag": "v6", "new_sqlite_classes": ["WebhookStream"] }
+    { "tag": "v6", "new_sqlite_classes": ["WebhookStream"] },
+    { "tag": "v7", "deleted_classes": ["ProxySignIn"] }
   ],
-  // celld dev runs one script, so the hub and the gateway are two entrypoints of it.
+  // The hub and the gateway are two entrypoints of one Worker.
   "services": [
     { "binding": "HUB", "service": "ratchet", "entrypoint": "Hub" },
     { "binding": "GATEWAY", "service": "ratchet", "entrypoint": "Gateway" }
