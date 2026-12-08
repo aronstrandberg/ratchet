@@ -25,7 +25,8 @@ const settings = {
   WEBHOOK_PROXY_URL: setting("WEBHOOK_PROXY_URL"),
   WEBHOOK_PROXY_REPOS: setting("WEBHOOK_PROXY_REPOS"),
   WAKE_SESSIONS: setting("WAKE_SESSIONS"),
-  OTLP_URL: setting("OTLP_URL"),
+  // The local collector of the VM. An empty value turns tracing off.
+  OTLP_URL: Config.String("OTLP_URL").pipe(Config.withDefault("http://127.0.0.1:14318")),
 } satisfies Record<keyof Settings, Config.Config<string | Redacted.Redacted<string>>>
 
 export default Alchemy.Stack(
