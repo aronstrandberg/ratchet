@@ -166,3 +166,16 @@ test("a head's code review is told once, when its last review check ends, howeve
 
   expect(seen).toEqual([[], [], ["CodeReviewFinished"], [], [], ["HeadMoved", "CiFinished", "CodeReviewFinished"]])
 })
+
+test("a conflict is told once while GitHub recomputes mergeability between reads", async () => {
+  const seen = await observe(
+    facts({ mergeable: "mergeable" }),
+    facts({ mergeable: "conflicting" }),
+    facts({ mergeable: "unknown" }),
+    facts({ mergeable: "conflicting" }),
+    facts({ mergeable: "unknown" }),
+    facts({ mergeable: "conflicting" }),
+  )
+
+  expect(seen).toEqual([[], ["Conflicting"], [], [], [], []])
+})
