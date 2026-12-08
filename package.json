@@ -15,7 +15,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261112.1",
-    "@effect/sql-sqlite-bun": "4.1.4",
+    "@effect/sql-sqlite-bun": "4.2.1",
     "@oxlint/plugins": "1.93.0",
     "@types/bun": "^1.4.4",
     "fast-check": "4.10.2",
@@ -26,8 +26,8 @@
     "wrangler": "4.171.1"
   },
   "dependencies": {
-    "@effect/platform-cloudflare": "4.1.4",
-    "effect": "4.1.4",
-    "effect-machine": "0.32.1"
+    "@effect/platform-cloudflare": "4.2.1",
+    "effect": "4.2.1",
+    "effect-machine": "0.32.2"
   }
 }
