@@ -18,6 +18,7 @@ trap 'kill "$outside" 2>/dev/null || true' EXIT
 
 umask 077
 {
+  echo "RATCHET_PORT=$port"
   echo "OPENCODE_URL=http://127.0.0.1:$fake"
   echo "OPENCODE_PASSWORD=none"
   echo "WAKE_SESSIONS=*"
@@ -29,8 +30,8 @@ umask 077
   echo "WEBHOOK_PROXY_URL=http://127.0.0.1:$fake/proxy"
   # Without a token the scratch Ratchet starts, and reading a pull request fails.
   if [ -f "$secrets" ]; then grep '^GITHUB_TOKEN=' "$secrets" || echo "GITHUB_TOKEN=none"; else echo "GITHUB_TOKEN=none"; fi
-} > .dev.vars
-rm -rf .wrangler/scratch
+} > .env.scratch
+rm -rf .alchemy/local .alchemy/state/Ratchet/scratch
 
 # Signs the scratch Ratchet in to the stand-ins for Linear, incident.io, Buildkite, Spacelift and the webhook
 # proxy once it answers. The stand-in approves
@@ -44,4 +45,4 @@ rm -rf .wrangler/scratch
   echo "scratch: signed in: $(curl --silent --max-time 20 "http://127.0.0.1:$port/gateway/sign-ins")"
 ) &
 
-exec node_modules/.bin/wrangler dev --ip 127.0.0.1 --port "$port" --persist-to .wrangler/scratch --show-interactive-dev-session=false
+exec node_modules/.bin/alchemy dev --stage scratch --env-file .env.scratch --no-input

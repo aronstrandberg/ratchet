@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Writes .dev.vars: the local OpenCode service's URL and password from its registration, then the NAME=value
-# lines of ~/.config/ratchet/secrets.env (such as GITHUB_TOKEN) and settings.env (such as WAKE_SESSIONS).
+# Writes .env, which alchemy dev reads: the local OpenCode service's URL and password from its
+# registration, then the NAME=value lines of ~/.config/ratchet/secrets.env (such as GITHUB_TOKEN) and settings.env
+# (such as WAKE_SESSIONS).
 # The OpenCode port changes when its service restarts, so this runs again then.
 set -euo pipefail
 registration="${XDG_STATE_HOME:-$HOME/.local/state}/opencode/service.json"
@@ -12,6 +13,6 @@ umask 077
   for file in "$config/secrets.env" "$config/settings.env"; do
     if [ -f "$file" ]; then cat "$file"; fi
   done
-} > .dev.vars.tmp
-mv .dev.vars.tmp .dev.vars
-echo "wrote .dev.vars for $(jq -r .url "$registration")"
+} > .env.tmp
+mv .env.tmp .env
+echo "wrote .env for $(jq -r .url "$registration")"

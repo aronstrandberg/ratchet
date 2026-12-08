@@ -4,10 +4,11 @@ Tracks OpenCode work as a tree of tasks, follows the pull requests and other
 resources each task touches, and wakes the session or person who acts next. The
 design, what is built and what is open are in [docs/design.md](docs/design.md).
 
-TypeScript with Effect v4, run in workerd by `wrangler dev`. `src/hub` holds
-tasks, sessions and pull requests as `effect-machine` machines, one cell each.
-`src/gateway` holds every connection to the outside: OpenCode and GitHub.
-`src/protocol` holds what the two say to each other.
+TypeScript with Effect v4, run in workerd by `alchemy dev`. `alchemy.run.ts`
+declares the Worker, its Durable Objects, its D1 index and its settings.
+`src/hub` holds tasks, sessions and pull requests as `effect-machine` machines,
+one cell each. `src/gateway` holds every connection to the outside: OpenCode and
+GitHub. `src/protocol` holds what the two say to each other.
 
 ## Layout
 
@@ -82,12 +83,12 @@ Every OpenCode session on this machine calls the Ratchet at
 service or on the same state directory: two of them write to the same sessions
 and to the same SQLite files.
 
-State is in `.wrangler/state` of the service's checkout: one SQLite file for
-each Durable Object, and the index in D1. The runtime's messages are in
+State is in `.alchemy/local` of the service's checkout: one SQLite file for each
+Durable Object, and the index in D1. The runtime's messages are in
 `~/.local/state/ratchet/ratchet.log`.
 
 When the state is damaged, start from empty state: `scripts/export.sh` saves the
-tasks and what they follow, the unit stops, `.wrangler/state` in the service's
+tasks and what they follow, the unit stops, `.alchemy/local` in the service's
 checkout moves aside, the unit starts with `WAKE_SESSIONS=` empty,
 `scripts/import.sh <directory>` puts the export back, and the unit restarts with
 the wake setting restored. Tasks that sessions started get new IDs. Open

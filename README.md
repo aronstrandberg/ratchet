@@ -7,13 +7,15 @@ The design is in [docs/design.md](docs/design.md). So far it mirrors the
 OpenCode session tree into tasks.
 
 It runs in [workerd](https://github.com/cloudflare/workerd), through
-`wrangler dev`, on my dev VM, written in TypeScript with Effect v4: `hub` holds
-the tasks as typed actors, and `gateway` holds every connection to the outside.
+[Alchemy](https://alchemy.run)'s `alchemy dev`, on my dev VM, written in
+TypeScript with Effect v4: `hub` holds the tasks as typed actors, and `gateway`
+holds every connection to the outside.
 
 ## Run it
 
 Needs `bun` and `node` on `PATH`, and a running OpenCode service. `bun install`
-brings Wrangler and workerd.
+brings Alchemy and workerd. Nothing is deployed to Cloudflare: every resource is
+local.
 
 The service runs from its own checkout, `~/.local/share/ratchet/live`, so an
 edit in a working checkout never reaches the sessions that call it. A systemd
@@ -25,9 +27,9 @@ deploy restarts it.
 scripts/deploy.sh   # move the service to origin/main, after the checks pass here
 ```
 
-The first run creates the checkout. `scripts/dev-vars.sh` writes its
-`.dev.vars`: the OpenCode URL and password, and the lines of
-`~/.config/ratchet/secrets.env` and `settings.env`.
+The first run creates the checkout. `scripts/dev-vars.sh` writes its `.env`: the
+OpenCode URL and password, and the lines of `~/.config/ratchet/secrets.env` and
+`settings.env`.
 
 | Secret | For |
 | --- | --- |
@@ -56,7 +58,7 @@ followed.
 | `GET /gateway/sign-ins/<system>/login` | Starts a sign-in to `webhook-proxy`, `linear`, `incident-io`, `buildkite` or `spacelift`, and returns the address to open in a browser |
 | `GET /gateway/sign-ins/<system>/callback` | Finishes the sign-in. The browser is sent here, on the machine Ratchet runs on |
 
-State lives in `.wrangler/state` of the service's checkout.
+State lives in `.alchemy/local` of the service's checkout.
 
 `scripts/scratch.sh` runs a scratch Ratchet with empty state against a stand-in
 for OpenCode, for trying a change end to end before it is deployed.

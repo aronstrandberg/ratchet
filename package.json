@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "prepare": "lefthook install",
-    "dev": "wrangler dev --ip 127.0.0.1 --port 9876 --show-interactive-dev-session=false",
+    "dev": "alchemy dev --stage local --no-input",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "lint": "oxlint --deny-warnings",
@@ -14,16 +14,19 @@
     "check": "oxlint --deny-warnings && rumdl check . && tsc --noEmit && bun test"
   },
   "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
     "@cloudflare/workers-types": "^5.20261112.1",
+    "@effect/platform-bun": "4.2.1",
+    "@effect/platform-node": "4.2.1",
     "@effect/sql-sqlite-bun": "4.2.1",
     "@oxlint/plugins": "1.93.0",
     "@types/bun": "^1.4.4",
+    "alchemy": "2.0.0-beta.88",
     "fast-check": "4.10.2",
     "lefthook": "2.2.2",
     "oxlint": "1.93.0",
     "rumdl": "0.3.4",
-    "typescript": "^7.0.2",
-    "wrangler": "4.171.1"
+    "typescript": "^7.0.2"
   },
   "dependencies": {
     "@effect/platform-cloudflare": "4.2.1",
