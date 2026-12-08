@@ -1,6 +1,6 @@
 node_modules/
-.wrangler/
-.dev.vars
+.alchemy/
 .env
+.env.scratch
 .env.local
 dist/

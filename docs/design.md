@@ -21,7 +21,7 @@ The first iteration runs: the session tree is mirrored into tasks. See
 | Language | TypeScript with Effect v4. Every record is a tagged union |
 | Logic | State machines with `effect-machine` |
 | Unit of work | A task. Tasks form a tree. Tasks and sessions are many to many, a session works on one task at a time, and forking a session forks the task by default |
-| Runtime mode | workerd through `wrangler dev`, with its local SQLite state. celld until 7 December 2026 |
+| Runtime mode | workerd through `alchemy dev`, with its local SQLite state. celld until 7 December 2026, `wrangler dev` until 8 December |
 | GitHub credential | A fine-grained token to start |
 | External systems | Reached only as APIs, in and out of the gateway worker, OpenCode included. No `gh`, `lov` or other local CLI. The hub worker does no outbound I/O |
 | Telemetry | OpenTelemetry traces for everything, OpenCode's included, through a collector that is local and ours alone, stored in a local ClickHouse |
@@ -251,23 +251,25 @@ session tools, so that step waits until the gateway has run for a while.
 ## Runtime
 
 - `@effect/platform-cloudflare` has a Wrangler path: a worker re-exports four
-  Durable Object classes, binds them in `wrangler.jsonc`, and Effect Cluster
-  entities then run one per object. Marked experimental, added in 4.1.3.
+  Durable Object classes, binds them by class name, and Effect Cluster entities
+  then run one per object. Ratchet uses it, with the bindings in
+  `alchemy.run.ts`. Marked experimental, added in 4.1.3.
 - `effect-machine/cluster` turns a machine into an entity with typed `send`,
   `ask` and `watch`, and journals each event.
 - The same package has a persisted queue and a workflow engine on Durable
   Objects, for the outbox and for timers.
-- Ratchet runs in workerd under `wrangler dev`, which keeps one SQLite file for
-  each Durable Object in `.wrangler/state`, and D1 in a SQLite file beside them.
-  Ratchet ran on celld until 7 December 2026. celld's local store kept every
-  write's history: it reached 3.3 GB and 190,112 history files for about 3,000
-  objects, a cell read took 30 to 75 seconds, a restart took minutes, and a cell
-  could not be deleted. workerd keeps no history beside an object's file.
-- D1 comes from Wrangler's local layer, Miniflare, not from workerd itself.
+- Ratchet runs in workerd under `alchemy dev`, which keeps one SQLite file for
+  each Durable Object in `.alchemy/local`, and D1 in a SQLite file beside them.
+  Alchemy declares the classes through Cloudflare's `exports` map, so there is
+  no migration list to keep. Its state is on disk (`localState`) and no resource
+  is created in a Cloudflare account. Ratchet ran on celld until 7 December
+  2026. celld's local store kept every write's history: it reached 3.3 GB and
+  190,112 history files for about 3,000 objects, a cell read took 30 to 75
+  seconds, a restart took minutes, and a cell could not be deleted.
+  workerd keeps no history beside an object's file.
+- D1 comes from Alchemy's local runtime, not from workerd itself.
 - `@opencode/plugin` pins `effect` 4.1.0 and the cells need 4.1.4 or later. The
   Desktop panel's plugin calls the hub over HTTP and shares only schemas.
-- Alchemy deploys to Cloudflare's API and has nothing to manage while everything
-  is local.
 
 ## Telemetry
 
@@ -366,8 +368,8 @@ Differences from the design above, found while building:
   each cell write waits for the local store. Later snapshots send only what
   changed.
 - OpenCode's port changes when its service restarts. `scripts/dev-vars.sh`
-  rewrites `.dev.vars` from the service's registration file, and a systemd path
-  unit runs it when that file changes.
+  rewrites `.env` from the service's registration file, and a systemd path unit
+  runs it when that file changes.
 
 ## Open
 
