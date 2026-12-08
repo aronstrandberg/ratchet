@@ -109,7 +109,8 @@ const project = (facts: PullRequestFacts, previous: PullRequestState) => {
     title: facts.title,
     head: facts.head,
     draft: facts.draft,
-    conflicting: facts.mergeable === "conflicting",
+    // GitHub answers `unknown` while it computes mergeability again, which it does each time the base moves.
+    conflicting: facts.mergeable === "unknown" ? sameHead && previous.conflicting : facts.mergeable === "conflicting",
     reviewDecision: facts.reviewDecision,
     queued: facts.queued,
     ci: now,

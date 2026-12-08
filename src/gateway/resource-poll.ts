@@ -76,7 +76,13 @@ export const round = (
     const hub = yield* HubReports.Service
     const started = yield* Clock.currentTimeMillis
 
-    const refs = (yield* hub.watchedResources)
+    const watched = yield* hub.watchedResources
+    const keys = new Set<string>(watched.map(keyOf))
+
+    // A resource that is no longer watched needs no time of its own.
+    for (const key of lastRead.keys()) if (!keys.has(key)) lastRead.delete(key)
+
+    const refs = watched
       .filter((ref) => !heard.has(keyOf(ref)))
       .toSorted((a, b) => (lastRead.get(keyOf(a)) ?? 0) - (lastRead.get(keyOf(b)) ?? 0))
 
