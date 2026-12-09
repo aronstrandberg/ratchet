@@ -16,11 +16,14 @@ import type { Attention } from "./attention.ts"
  * `Absent` is not `Finished`: a repository without CI never has a check, and one with CI has none for the
  * first seconds after a push.
  */
+/** What each failed check said of itself, by name, for the checks that said something. */
+const checkSummaries = Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})))
+
 export const Ci = Schema.TaggedUnion({
   Absent: {},
   Running: {},
-  Failing: { failed: Schema.Array(Schema.String) },
-  Finished: { failed: Schema.Array(Schema.String) },
+  Failing: { failed: Schema.Array(Schema.String), summaries: checkSummaries },
+  Finished: { failed: Schema.Array(Schema.String), summaries: checkSummaries },
 })
 
 /** Where CI stands on a head commit. */
@@ -84,13 +87,15 @@ const ci = (checks: ReadonlyArray<Check>): Ci => {
 
   const required = checks.filter((check) => check.required)
   const counted = required.length > 0 ? required : checks
-  const failed = counted.filter((check) => check.state === "failure").map((check) => check.name)
+  const failures = counted.filter((check) => check.state === "failure")
+  const failed = failures.map((check) => check.name)
+  const said = Object.fromEntries(failures.flatMap((check) => (check.summary === null ? [] : [[check.name, check.summary]])))
 
   if (counted.some((check) => check.state === "pending")) {
-    return failed.length > 0 ? Ci.cases.Failing.make({ failed }) : Ci.cases.Running.make({})
+    return failed.length > 0 ? Ci.cases.Failing.make({ failed, summaries: said }) : Ci.cases.Running.make({})
   }
 
-  return Ci.cases.Finished.make({ failed })
+  return Ci.cases.Finished.make({ failed, summaries: said })
 }
 
 const project = (facts: PullRequestFacts, previous: PullRequestState) => {
@@ -156,9 +161,9 @@ export const PullRequestEntity = toEntity(pullRequestMachine, { type: "PullReque
 export const Change = Schema.TaggedUnion({
   HeadMoved: { head: Schema.String },
   /** The first required check failed on this head while others still run. */
-  CiFailing: { head: Schema.String, failed: Schema.Array(Schema.String) },
+  CiFailing: { head: Schema.String, failed: Schema.Array(Schema.String), summaries: checkSummaries },
   /** CI ended on this head. `failed` is empty when it passed. */
-  CiFinished: { head: Schema.String, failed: Schema.Array(Schema.String) },
+  CiFinished: { head: Schema.String, failed: Schema.Array(Schema.String), summaries: checkSummaries },
   /** Every code review check on the head has ended. Told once a head, however often a review runs again. */
   CodeReviewFinished: { head: Schema.String, checks: Schema.Array(Check) },
   ReviewSubmitted: { author: Schema.String, state: Review.fields.state },
@@ -219,11 +224,11 @@ const changesWhileOpen = (before: Open, after: Open): ReadonlyArray<Change> => {
 
   // A failure while checks still run is told before CI first ends on the head, not when a check runs again.
   if (told === null && Ci.guards.Failing(after.ci) && (Ci.guards.Running(ciBefore) || Ci.guards.Absent(ciBefore))) {
-    found.push(Change.cases.CiFailing.make({ head: after.head, failed: after.ci.failed }))
+    found.push(Change.cases.CiFailing.make({ head: after.head, failed: after.ci.failed, summaries: after.ci.summaries }))
   }
 
   if (Ci.guards.Finished(after.ci) && !Ci.guards.Finished(ciBefore) && !sameChecks(told, after.ci.failed)) {
-    found.push(Change.cases.CiFinished.make({ head: after.head, failed: after.ci.failed }))
+    found.push(Change.cases.CiFinished.make({ head: after.head, failed: after.ci.failed, summaries: after.ci.summaries }))
   }
 
   if (after.reviewed === true && (sameHead ? before.reviewed : false) === false) {
@@ -312,18 +317,34 @@ export const outcomeOf = (state: PullRequestState): Outcome | null =>
 
 const short = (head: string) => head.slice(0, 7)
 
-/** One line a session can read, for one change. It holds no text written by other people. */
+/**
+ * The failed checks, each with what it said of itself. That text comes from the CI system, so it is quoted as data,
+ * with no backticks of its own.
+ */
+const listed = (failed: ReadonlyArray<string>, summaries: Readonly<Record<string, string>>) =>
+  failed
+    .map((name) => {
+      const said = summaries[name]
+
+      return said === undefined ? name : `${name} (\`${said.replaceAll("`", "'")}\`)`
+    })
+    .join(", ")
+
+/**
+ * One line a session can read, for one change. It holds no text written by other people, except what a failed
+ * check says of itself, quoted.
+ */
 export const describe = (change: Change): string =>
   Change.match(change, {
     HeadMoved: ({ head }) => `The head moved to ${short(head)}.`,
-    CiFailing: ({ head, failed }) =>
-      `CI is failing on ${short(head)} while other checks still run: ${failed.join(", ")}.`,
+    CiFailing: ({ head, failed, summaries }) =>
+      `CI is failing on ${short(head)} while other checks still run: ${listed(failed, summaries)}.`,
     CodeReviewFinished: ({ head, checks }) =>
       `Code review finished on ${short(head)}: ${checks.map((check) => `${check.name} ${check.state === "failure" ? "failed" : "passed"}`).join(", ")}.`,
-    CiFinished: ({ head, failed }) =>
+    CiFinished: ({ head, failed, summaries }) =>
       failed.length === 0
         ? `CI passed on ${short(head)}.`
-        : `CI finished on ${short(head)} with failing required checks: ${failed.join(", ")}.`,
+        : `CI finished on ${short(head)} with failing required checks: ${listed(failed, summaries)}.`,
     ReviewSubmitted: ({ author, state }) => `${author} submitted a review: ${state.replace("_", " ")}.`,
     ThreadOpened: ({ author }) => `${author} opened a review thread.`,
     ThreadResolved: () => "A review thread was resolved.",

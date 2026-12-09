@@ -56,6 +56,11 @@ export interface Config {
   readonly token: Redacted.Redacted<string>
   /** The names of the checks that are code reviews, in lower case, such as `cursor bugbot`. */
   readonly reviewChecks: ReadonlyArray<string>
+  /**
+   * The names of the checks that wait for approvals, in lower case, such as `buildkite/merge-gates`. They are left
+   * out: an approval is told as a review, and the gate fails until then.
+   */
+  readonly approvalChecks: ReadonlyArray<string>
 }
 
 /** GitHub's pull requests, as the gateway reads them. */
@@ -89,8 +94,8 @@ const query = `query($owner: String!, $repo: String!, $number: Int!) {
         pageInfo { hasNextPage }
         nodes {
           __typename
-          ... on CheckRun { name status conclusion isRequired(pullRequestNumber: $number) }
-          ... on StatusContext { context state isRequired(pullRequestNumber: $number) }
+          ... on CheckRun { name status conclusion title isRequired(pullRequestNumber: $number) }
+          ... on StatusContext { context state description isRequired(pullRequestNumber: $number) }
         }
       } } } } }
       reviewThreads(first: 100) { nodes {
@@ -111,8 +116,10 @@ const CheckContext = Schema.Struct({
   name: Schema.optional(Schema.String),
   status: Schema.optional(Schema.String),
   conclusion: Schema.optional(Schema.NullOr(Schema.String)),
+  title: Schema.optional(Schema.NullOr(Schema.String)),
   context: Schema.optional(Schema.String),
   state: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.NullOr(Schema.String)),
   isRequired: Schema.optional(Schema.Boolean),
 })
 
@@ -272,8 +279,14 @@ interface Read {
   readonly superseded: boolean
 }
 
-const check = (reviewChecks: ReadonlyArray<string>) => (context: typeof CheckContext.Type): Read => ({
-  check: checkOf(reviewChecks, context),
+/** Which checks are which, by name in lower case. */
+export interface CheckNames {
+  readonly review: ReadonlyArray<string>
+  readonly approval: ReadonlyArray<string>
+}
+
+const check = (names: CheckNames) => (context: typeof CheckContext.Type): Read => ({
+  check: checkOf(names.review, context),
   superseded: context.__typename === "CheckRun" && context.status === "COMPLETED" && superseded.has(context.conclusion ?? ""),
 })
 
@@ -281,10 +294,16 @@ const check = (reviewChecks: ReadonlyArray<string>) => (context: typeof CheckCon
  * The checks of a commit, one or more for each name.
  *
  * A superseded run is left out when another run has the same name, as with a duplicate event for one push. A
- * name with only superseded runs counts as pending: a run on this commit, or a newer commit, takes its place.
+ * name with only superseded runs counts as pending: a run on this commit, or a newer commit, takes its place. The
+ * checks that wait for approvals are left out.
  */
-export const checksOf = (reviewChecks: ReadonlyArray<string>, contexts: ReadonlyArray<typeof CheckContext.Type>): ReadonlyArray<Check> => {
-  const reads = contexts.map(check(reviewChecks))
+export const checksOf = (names: CheckNames, contexts: ReadonlyArray<typeof CheckContext.Type>): ReadonlyArray<Check> => {
+  const reads = contexts.flatMap((context) => {
+    const read = check(names)(context)
+
+    return names.approval.includes(read.check.name.toLowerCase()) ? [] : [read]
+  })
+
   const ran = new Set(reads.flatMap((read) => (read.superseded ? [] : [read.check.name])))
 
   return reads.flatMap((read) => {
@@ -301,16 +320,33 @@ const checkOf = (reviewChecks: ReadonlyArray<string>, context: typeof CheckConte
     const name = context.name ?? "unnamed check"
     const review = reviewChecks.includes(name.toLowerCase())
 
-    if (context.status !== "COMPLETED") return { name, state: "pending", required, review }
+    if (context.status !== "COMPLETED") return { name, state: "pending", required, review, summary: null }
     const passed = ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(context.conclusion ?? "")
 
-    return { name, state: passed ? "success" : "failure", required, review }
+    return passed
+      ? { name, state: "success", required, review, summary: null }
+      : { name, state: "failure", required, review, summary: summaryOf(context.title) }
   }
 
   const name = context.context ?? "unnamed status"
   const state = context.state === "SUCCESS" ? "success" : context.state === "PENDING" || context.state === "EXPECTED" ? "pending" : "failure"
 
-  return { name, state, required, review: reviewChecks.includes(name.toLowerCase()) }
+  const summary = state === "failure" ? summaryOf(context.description) : null
+
+  return { name, state, required, review: reviewChecks.includes(name.toLowerCase()), summary }
+}
+
+/** How long a check's own summary may be: it is one line in a message. */
+const summaryLength = 200
+
+/**
+ * A failed check's one-line summary, as its CI system wrote it, on one line and clipped. A check that has not
+ * failed keeps none: a running check's summary changes on every read, and the cell would store each one.
+ */
+const summaryOf = (text: string | null | undefined): string | null => {
+  const line = (text ?? "").replaceAll(/\s+/g, " ").trim()
+
+  return line === "" ? null : line.length <= summaryLength ? line : `${line.slice(0, summaryLength - 1)}…`
 }
 
 const reviewStates: ReadonlyArray<Review["state"]> = ["approved", "changes_requested", "commented", "dismissed", "pending"]
@@ -354,7 +390,7 @@ export const make = (config: Config): Effect.Effect<Interface, never, HttpClient
         mergeable: lower(pr.mergeable),
         reviewDecision: pr.reviewDecision === null ? null : lower(pr.reviewDecision),
         queued: pr.mergeQueueEntry !== null,
-        checks: checksOf(config.reviewChecks, pr.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []),
+        checks: checksOf({ review: config.reviewChecks, approval: config.approvalChecks }, pr.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []),
         threads: pr.reviewThreads.nodes.map((thread) => ({
           id: thread.id,
           resolved: thread.isResolved,

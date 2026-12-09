@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Machine } from "effect-machine"
 import { SessionId, TaskId } from "../protocol/ids.ts"
 import type { Check, PullRequestFacts } from "../protocol/pull-request.ts"
-import { PullRequestEvent, PullRequestState, changes, pullRequestMachine, repeats } from "./pull-request.ts"
+import { PullRequestEvent, PullRequestState, changes, describe, pullRequestMachine, repeats } from "./pull-request.ts"
 
 const facts = (over: Partial<PullRequestFacts> = {}): PullRequestFacts => ({
   ref: { owner: "o", repo: "r", number: 1 },
@@ -22,11 +22,12 @@ const facts = (over: Partial<PullRequestFacts> = {}): PullRequestFacts => ({
   ...over,
 })
 
-const check = (name: string, state: Check["state"], required = true, review = false): Check => ({
+const check = (name: string, state: Check["state"], required = true, review = false, summary: string | null = null): Check => ({
   name,
   state,
   required,
   review,
+  summary,
 })
 
 /** The changes each observation produces, in order, starting from a pull request nobody has seen. */
@@ -178,4 +179,21 @@ test("a conflict is told once while GitHub recomputes mergeability between reads
   )
 
   expect(seen).toEqual([[], ["Conflicting"], [], [], [], []])
+})
+
+test("a failed check is told with what it says of itself, quoted", async () => {
+  const told = await Effect.runPromise(
+    Effect.gen(function* () {
+      const first: PullRequestState = yield* Machine.replay(pullRequestMachine, [PullRequestEvent.Observed({ facts: facts({ checks: [check("ci", "pending")] }) })], {
+        from: PullRequestState.Unseen({ subscribers: [] }),
+      })
+
+      const failed = facts({ checks: [check("ci", "failure", true, false, "2 of 6 lanes failed: `bazel`, js-checks"), check("lint", "failure")] })
+      const next: PullRequestState = yield* Machine.replay(pullRequestMachine, [PullRequestEvent.Observed({ facts: failed })], { from: first })
+
+      return changes(first, next).map(describe)
+    }),
+  )
+
+  expect(told).toEqual(["CI finished on aaa with failing required checks: ci (`2 of 6 lanes failed: 'bazel', js-checks`), lint."])
 })
