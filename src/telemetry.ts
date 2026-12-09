@@ -1,26 +1,37 @@
 import { waitUntil } from "cloudflare:workers"
-import { Layer, Option } from "effect"
-import { FetchHttpClient } from "effect/http"
+import { Effect, Layer, Match, Option } from "effect"
+import { HttpClient, HttpClientResponse } from "effect/http"
 import { OtlpSerialization, OtlpTracer } from "effect/observability"
 import type { Tracing } from "./config.ts"
 
 /**
- * Sends a request to the collector without waiting for its answer, and answers at once that it was accepted.
+ * The exporter's own HTTP client: it sends a request to the collector without waiting for its answer, and
+ * answers at once that it was accepted.
  *
  * workerd ties every pending promise to the request or alarm that made it, and drops it when that ends. An
  * exporter that awaited its own requests would keep waiting on one that will never answer, and after a few the
  * exporter stops for good. `waitUntil` keeps the request going after its caller is done.
+ *
+ * Only the exporter gets this client. Every other connection keeps its own and reads its answers.
  */
-const detachedFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-  waitUntil(
-    fetch(input, init).then(
-      (response) => response.body?.cancel(),
-      () => undefined,
-    ),
-  )
+const detached = HttpClient.make((request, url) =>
+  Effect.sync(() => {
+    // The OTLP serialization encodes every batch as bytes.
+    const body = Match.value(request.body).pipe(
+      Match.tag("Uint8Array", (bytes) => bytes.body),
+      Match.orElse(() => null),
+    )
 
-  return Promise.resolve(new Response(null, { status: 202 }))
-}
+    waitUntil(
+      fetch(url, { method: request.method, headers: request.headers, body }).then(
+        (response) => response.body?.cancel(),
+        () => undefined,
+      ),
+    )
+
+    return HttpClientResponse.fromWeb(request, new Response(null, { status: 202 }))
+  }),
+)
 
 /**
  * Exports spans over OTLP/HTTP to the collector, under `serviceName`. Without a collector nothing is exported.
@@ -35,7 +46,6 @@ export const layer = (tracing: Tracing, serviceName: string): Layer.Layer<never>
     onSome: ({ url }) =>
       OtlpTracer.layer({ url: `${url}/v1/traces`, resource: { serviceName }, maxBatchSize: 1 }).pipe(
         Layer.provide(OtlpSerialization.layerJson),
-        Layer.provide(FetchHttpClient.layer),
-        Layer.provide(Layer.succeed(FetchHttpClient.Fetch, Object.assign(detachedFetch, { preconnect: fetch.preconnect }))),
+        Layer.provide(Layer.succeed(HttpClient.HttpClient, detached)),
       ),
   })
