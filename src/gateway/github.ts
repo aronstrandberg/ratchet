@@ -259,7 +259,42 @@ const landingFresh = 20_000
 // SAFETY: toLowerCase of a string literal is the literal that Lowercase names.
 const lower = <A extends string>(value: A) => value.toLowerCase() as Lowercase<A>
 
-const check = (reviewChecks: ReadonlyArray<string>) => (context: typeof CheckContext.Type): Check => {
+/**
+ * The conclusions of a check run that something else ended: GitHub Actions cancels a run that a newer push, or a
+ * duplicate event for the same push, supersedes, and marks one left waiting for two weeks stale. Neither says
+ * anything about the change.
+ */
+const superseded = new Set(["CANCELLED", "STALE"])
+
+/** A check as the hub sees it, and whether its run was ended by something other than the change. */
+interface Read {
+  readonly check: Check
+  readonly superseded: boolean
+}
+
+const check = (reviewChecks: ReadonlyArray<string>) => (context: typeof CheckContext.Type): Read => ({
+  check: checkOf(reviewChecks, context),
+  superseded: context.__typename === "CheckRun" && context.status === "COMPLETED" && superseded.has(context.conclusion ?? ""),
+})
+
+/**
+ * The checks of a commit, one or more for each name.
+ *
+ * A superseded run is left out when another run has the same name, as with a duplicate event for one push. A
+ * name with only superseded runs counts as pending: a run on this commit, or a newer commit, takes its place.
+ */
+export const checksOf = (reviewChecks: ReadonlyArray<string>, contexts: ReadonlyArray<typeof CheckContext.Type>): ReadonlyArray<Check> => {
+  const reads = contexts.map(check(reviewChecks))
+  const ran = new Set(reads.flatMap((read) => (read.superseded ? [] : [read.check.name])))
+
+  return reads.flatMap((read) => {
+    if (!read.superseded) return [read.check]
+
+    return ran.has(read.check.name) ? [] : [{ ...read.check, state: "pending" as const }]
+  })
+}
+
+const checkOf = (reviewChecks: ReadonlyArray<string>, context: typeof CheckContext.Type): Check => {
   const required = context.isRequired ?? false
 
   if (context.__typename === "CheckRun") {
@@ -319,7 +354,7 @@ export const make = (config: Config): Effect.Effect<Interface, never, HttpClient
         mergeable: lower(pr.mergeable),
         reviewDecision: pr.reviewDecision === null ? null : lower(pr.reviewDecision),
         queued: pr.mergeQueueEntry !== null,
-        checks: (pr.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []).map(check(config.reviewChecks)),
+        checks: checksOf(config.reviewChecks, pr.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []),
         threads: pr.reviewThreads.nodes.map((thread) => ({
           id: thread.id,
           resolved: thread.isResolved,
