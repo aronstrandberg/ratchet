@@ -17,6 +17,8 @@ export const Check = Schema.Struct({
   required: Schema.Boolean,
   /** Whether the check is a code review by a bot, such as Claude Code Review or Cursor Bugbot. */
   review: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  /** What the check says of itself in one line, such as which lanes failed. Written by the CI system. */
+  summary: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 })
 
 export type Check = typeof Check.Type

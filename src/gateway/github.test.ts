@@ -10,7 +10,7 @@ const run = (name: string, conclusion: string | null, status = "COMPLETED") => (
 })
 
 test("a run that a newer push cancelled is not a failure, and a duplicate run of the same check decides it", () => {
-  const checks = checksOf([], [
+  const checks = checksOf({ review: [], approval: [] }, [
     run("cancel", "CANCELLED"),
     run("test-go", "CANCELLED"),
     run("test-go", "SUCCESS"),
@@ -24,4 +24,13 @@ test("a run that a newer push cancelled is not a failure, and a duplicate run of
     ["lint", "failure"],
     ["stale", "pending"],
   ])
+})
+
+test("the checks that wait for approvals are left out, and a check's title is its summary on one line", () => {
+  const checks = checksOf({ review: [], approval: ["buildkite/merge-gates"] }, [
+    run("buildkite/merge-gates", "FAILURE"),
+    { ...run("ci", "FAILURE"), title: "ci failed\n(1 of 6 lanes)" },
+  ])
+
+  expect(checks).toEqual([{ name: "ci", state: "failure", required: true, review: false, summary: "ci failed (1 of 6 lanes)" }])
 })

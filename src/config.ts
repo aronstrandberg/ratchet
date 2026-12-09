@@ -23,6 +23,8 @@ export interface Settings {
   readonly WAKE_SCREEN_MODEL?: string
   /** The checks that are code reviews by bots, separated by commas. Claude Code Review and Cursor Bugbot unless set. */
   readonly CODE_REVIEW_CHECKS?: string
+  /** The checks that wait for approvals, separated by commas. The merge gates of lovablelabs/lovable unless set. */
+  readonly APPROVAL_CHECKS?: string
   readonly GITHUB_TOKEN?: string
   /** Where Linear's MCP server is. Only a scratch Ratchet sets it, to a stand-in. */
   readonly LINEAR_MCP_URL?: string
@@ -56,7 +58,11 @@ export interface Gateway {
   readonly opencode: { readonly url: string; readonly password: Redacted.Redacted<string> }
   /** How the gateway decides whether a wake-up starts a turn. */
   readonly wakeGate: WakeGate.Config
-  readonly github: { readonly token: Redacted.Redacted<string>; readonly reviewChecks: ReadonlyArray<string> }
+  readonly github: {
+    readonly token: Redacted.Redacted<string>
+    readonly reviewChecks: ReadonlyArray<string>
+    readonly approvalChecks: ReadonlyArray<string>
+  }
   /**
    * What the gateway signs in to for each system: the address the system protects, and the scope to ask for.
    * For Linear and incident.io the address is their MCP server, which is also where the gateway reads them.
@@ -121,6 +127,13 @@ export const gateway = (settings: Settings): Result.Result<Gateway, InvalidConfi
         token: Redacted.make(token),
         // The code review bots on lovablelabs/lovable report as these checks, and post no review when they find nothing.
         reviewChecks: Option.getOrElse(optional(settings.CODE_REVIEW_CHECKS), () => "Claude Code Review,Cursor Bugbot")
+          .split(",")
+          .flatMap((name) => (name.trim() === "" ? [] : [name.trim().toLowerCase()])),
+        // These fail until a pull request has the approvals it needs, and the approval itself is told as a review.
+        approvalChecks: Option.getOrElse(
+          optional(settings.APPROVAL_CHECKS),
+          () => "buildkite/merge-gates,stale-merge-gate,codeowners-pr-check,high-risk-needs-approval",
+        )
           .split(",")
           .flatMap((name) => (name.trim() === "" ? [] : [name.trim().toLowerCase()])),
       },
