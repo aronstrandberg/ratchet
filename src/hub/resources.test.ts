@@ -35,6 +35,7 @@ const pullRequest: PullRequestFacts = {
   checks: [],
   threads: [],
   reviews: [],
+  reviewComments: [],
   viewer: "me",
 }
 

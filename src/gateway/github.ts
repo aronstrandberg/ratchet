@@ -61,6 +61,11 @@ export interface Config {
    * out: an approval is told as a review, and the gate fails until then.
    */
   readonly approvalChecks: ReadonlyArray<string>
+  /**
+   * The headings that open a review tool's comment, in lower case, such as `dragonfly review`. Such a tool posts
+   * its review as a comment on the pull request, not as a review or a check.
+   */
+  readonly reviewComments: ReadonlyArray<string>
 }
 
 /** GitHub's pull requests, as the gateway reads them. */
@@ -104,6 +109,7 @@ const query = `query($owner: String!, $repo: String!, $number: Int!) {
         last: comments(last: 1) { nodes { author { login } } }
       } }
       reviews(last: 50) { nodes { id state author { login } } }
+      comments(last: 30) { nodes { id author { login } body } }
     }
   }
 }`
@@ -161,6 +167,9 @@ const Response = Schema.Struct({
                 }),
                 reviews: Schema.Struct({
                   nodes: Schema.Array(Schema.Struct({ id: Schema.String, state: Schema.String, author: Author })),
+                }),
+                comments: Schema.Struct({
+                  nodes: Schema.Array(Schema.Struct({ id: Schema.String, author: Author, body: Schema.String })),
                 }),
               }),
             ),
@@ -349,6 +358,20 @@ const summaryOf = (text: string | null | undefined): string | null => {
   return line === "" ? null : line.length <= summaryLength ? line : `${line.slice(0, summaryLength - 1)}…`
 }
 
+/**
+ * The review a comment holds, by the Markdown heading it opens with, or null for a comment that holds none. A
+ * reply that names the review in plain text, as a session's answer to it does, holds none.
+ */
+export const reviewCommentKind = (headings: ReadonlyArray<string>, body: string): string | null => {
+  const line = body.split("\n", 1)[0] ?? ""
+
+  if (!/^#+\s/.test(line)) return null
+  const first = line.replace(/^#+\s+/, "").trim()
+  const heading = headings.find((known) => first.toLowerCase().startsWith(known))
+
+  return heading === undefined ? null : first.slice(0, heading.length)
+}
+
 const reviewStates: ReadonlyArray<Review["state"]> = ["approved", "changes_requested", "commented", "dismissed", "pending"]
 
 const login = (author: typeof Author.Type) => author?.login ?? "ghost"
@@ -401,6 +424,11 @@ export const make = (config: Config): Effect.Effect<Interface, never, HttpClient
           const state = reviewStates.find((known) => known === review.state.toLowerCase())
 
           return state === undefined ? [] : [{ id: review.id, author: login(review.author), state }]
+        }),
+        reviewComments: pr.comments.nodes.flatMap((comment) => {
+          const kind = reviewCommentKind(config.reviewComments, comment.body)
+
+          return kind === null ? [] : [{ id: comment.id, author: login(comment.author), kind }]
         }),
         viewer: response.data.viewer.login,
       }

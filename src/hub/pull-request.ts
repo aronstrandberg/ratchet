@@ -2,7 +2,7 @@ import { Effect, Equal, Schema } from "effect"
 import { Event, Machine, State } from "effect-machine"
 import { toEntity } from "effect-machine/cluster"
 import { TaskId } from "../protocol/ids.ts"
-import { Check, PullRequestFacts, PullRequestRef, Review, Thread } from "../protocol/pull-request.ts"
+import { Check, PullRequestFacts, PullRequestRef, Review, ReviewComment, Thread } from "../protocol/pull-request.ts"
 import type { Outcome, Relation, WorkStatus } from "../protocol/resource.ts"
 import { Subscriber, attach, detach } from "./subscribers.ts"
 import type { Attention } from "./attention.ts"
@@ -60,6 +60,11 @@ const open = {
   reviewChecks: Schema.Array(Check).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   threads: Schema.Array(Thread),
   reviews: Schema.Array(Review),
+  /**
+   * The review tools' comments. Null for a state stored before the cell held them, whose comments are taken as
+   * known: telling them would wake every session about reviews it has answered.
+   */
+  reviewComments: Schema.NullOr(Schema.Array(ReviewComment)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   viewer: Schema.String,
 }
 
@@ -124,6 +129,7 @@ const project = (facts: PullRequestFacts, previous: PullRequestState) => {
     reviewChecks,
     threads: facts.threads,
     reviews: facts.reviews,
+    reviewComments: facts.reviewComments,
     viewer: facts.viewer,
     subscribers,
   })
@@ -167,6 +173,8 @@ export const Change = Schema.TaggedUnion({
   /** Every code review check on the head has ended. Told once a head, however often a review runs again. */
   CodeReviewFinished: { head: Schema.String, checks: Schema.Array(Check) },
   ReviewSubmitted: { author: Schema.String, state: Review.fields.state },
+  /** A review tool posted its review as a comment. `kind` is the heading that names it. */
+  ReviewCommentPosted: { author: Schema.String, kind: Schema.String },
   ThreadOpened: { thread: Schema.String, author: Schema.String },
   ThreadResolved: { thread: Schema.String },
   Conflicting: {},
@@ -243,6 +251,13 @@ const changesWhileOpen = (before: Open, after: Open): ReadonlyArray<Change> => {
     }
   }
 
+  // A review tool's comment is told whoever posted it: a tool can run under anyone's login.
+  const seenComments = new Set((before.reviewComments ?? after.reviewComments ?? []).map((comment) => comment.id))
+
+  for (const comment of after.reviewComments ?? []) {
+    if (!seenComments.has(comment.id)) found.push(Change.cases.ReviewCommentPosted.make({ author: comment.author, kind: comment.kind }))
+  }
+
   const threadsBefore = new Map(before.threads.map((thread) => [thread.id, thread]))
 
   for (const thread of after.threads) {
@@ -293,6 +308,7 @@ export const attention = (relation: Relation, change: Change, status: WorkStatus
         ReviewSubmitted: ({ state }) =>
           state === "changes_requested" || state === "commented" ? ("act" as const) : ("screen" as const),
         CodeReviewFinished: () => "act" as const,
+        ReviewCommentPosted: () => "act" as const,
         ThreadOpened: () => "act" as const,
         ThreadResolved: () => "note" as const,
         Conflicting: () => "act" as const,
@@ -346,6 +362,7 @@ export const describe = (change: Change): string =>
         ? `CI passed on ${short(head)}.`
         : `CI finished on ${short(head)} with failing required checks: ${listed(failed, summaries)}.`,
     ReviewSubmitted: ({ author, state }) => `${author} submitted a review: ${state.replace("_", " ")}.`,
+    ReviewCommentPosted: ({ author, kind }) => `${author} posted a comment with a ${kind}.`,
     ThreadOpened: ({ author }) => `${author} opened a review thread.`,
     ThreadResolved: () => "A review thread was resolved.",
     Conflicting: () => "It has a merge conflict with its base.",

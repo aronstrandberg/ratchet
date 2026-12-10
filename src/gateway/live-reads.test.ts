@@ -47,6 +47,7 @@ const outside = Effect.gen(function* () {
     checks: [],
     threads: [],
     reviews: [],
+    reviewComments: [],
     viewer: "me",
   })
 

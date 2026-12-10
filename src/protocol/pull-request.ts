@@ -45,6 +45,18 @@ export const Review = Schema.Struct({
 export type Review = typeof Review.Type
 
 /**
+ * A comment on a pull request that a review tool wrote, such as a Dragonfly review, without its text. `kind` is
+ * the heading that names the tool's review.
+ */
+export const ReviewComment = Schema.Struct({
+  id: Schema.String,
+  author: Schema.String,
+  kind: Schema.String,
+})
+
+export type ReviewComment = typeof ReviewComment.Type
+
+/**
  * A pull request as GitHub holds it at one moment, without any comment text.
  *
  * The gateway reads it and makes no judgement. The hub decides what changed and whom that concerns.
@@ -64,6 +76,7 @@ export const PullRequestFacts = Schema.Struct({
   checks: Schema.Array(Check),
   threads: Schema.Array(Thread),
   reviews: Schema.Array(Review),
+  reviewComments: Schema.Array(ReviewComment).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   /** Login the gateway's token belongs to, to tell my own activity from other people's. */
   viewer: Schema.String,
 })
