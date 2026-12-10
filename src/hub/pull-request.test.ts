@@ -18,6 +18,7 @@ const facts = (over: Partial<PullRequestFacts> = {}): PullRequestFacts => ({
   checks: [],
   threads: [],
   reviews: [],
+  reviewComments: [],
   viewer: "me",
   ...over,
 })
@@ -196,4 +197,33 @@ test("a failed check is told with what it says of itself, quoted", async () => {
   )
 
   expect(told).toEqual(["CI finished on aaa with failing required checks: ci (`2 of 6 lanes failed: 'bazel', js-checks`), lint."])
+})
+
+test("a review tool's comment is told once, whoever posted it", async () => {
+  const dragonfly = { id: "c1", author: "me", kind: "Dragonfly review" }
+  const seen = await observe(facts(), facts({ reviewComments: [dragonfly] }), facts({ reviewComments: [dragonfly] }))
+
+  expect(seen).toEqual([[], ["ReviewCommentPosted"], []])
+})
+
+test("a review tool's comments are not told when the stored state predates them", async () => {
+  const comment = { id: "c1", author: "me", kind: "Dragonfly review" }
+
+  const told = await Effect.runPromise(
+    Effect.gen(function* () {
+      const seen: PullRequestState = yield* Machine.replay(pullRequestMachine, [PullRequestEvent.Observed({ facts: facts() })], {
+        from: PullRequestState.Unseen({ subscribers: [] }),
+      })
+
+      const stored = PullRequestState.$is("Open")(seen) ? PullRequestState.Open({ ...seen, reviewComments: null }) : seen
+
+      const next: PullRequestState = yield* Machine.replay(pullRequestMachine, [PullRequestEvent.Observed({ facts: facts({ reviewComments: [comment] }) })], {
+        from: stored,
+      })
+
+      return changes(stored, next)
+    }),
+  )
+
+  expect(told).toEqual([])
 })

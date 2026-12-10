@@ -25,6 +25,8 @@ export interface Settings {
   readonly CODE_REVIEW_CHECKS?: string
   /** The checks that wait for approvals, separated by commas. The merge gates of lovablelabs/lovable unless set. */
   readonly APPROVAL_CHECKS?: string
+  /** The headings of the comments that review tools post, separated by commas. `Dragonfly review` unless set. */
+  readonly REVIEW_COMMENTS?: string
   readonly GITHUB_TOKEN?: string
   /** Where Linear's MCP server is. Only a scratch Ratchet sets it, to a stand-in. */
   readonly LINEAR_MCP_URL?: string
@@ -62,6 +64,7 @@ export interface Gateway {
     readonly token: Redacted.Redacted<string>
     readonly reviewChecks: ReadonlyArray<string>
     readonly approvalChecks: ReadonlyArray<string>
+    readonly reviewComments: ReadonlyArray<string>
   }
   /**
    * What the gateway signs in to for each system: the address the system protects, and the scope to ask for.
@@ -134,6 +137,10 @@ export const gateway = (settings: Settings): Result.Result<Gateway, InvalidConfi
           optional(settings.APPROVAL_CHECKS),
           () => "buildkite/merge-gates,stale-merge-gate,codeowners-pr-check,high-risk-needs-approval",
         )
+          .split(",")
+          .flatMap((name) => (name.trim() === "" ? [] : [name.trim().toLowerCase()])),
+        // Dragonfly posts its review on lovablelabs/lovable as a comment that opens with this heading.
+        reviewComments: Option.getOrElse(optional(settings.REVIEW_COMMENTS), () => "Dragonfly review")
           .split(",")
           .flatMap((name) => (name.trim() === "" ? [] : [name.trim().toLowerCase()])),
       },

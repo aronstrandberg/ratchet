@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { checksOf } from "./github.ts"
+import { checksOf, reviewCommentKind } from "./github.ts"
 
 const run = (name: string, conclusion: string | null, status = "COMPLETED") => ({
   __typename: "CheckRun",
@@ -33,4 +33,12 @@ test("the checks that wait for approvals are left out, and a check's title is it
   ])
 
   expect(checks).toEqual([{ name: "ci", state: "failure", required: true, review: false, summary: "ci failed (1 of 6 lanes)" }])
+})
+
+test("a comment that opens with a review tool's heading holds its review, and a reply to it holds none", () => {
+  const headings = ["dragonfly review"]
+
+  expect(reviewCommentKind(headings, "## Dragonfly review (automatic)\n\nNo human checked these findings.")).toBe("Dragonfly review")
+  expect(reviewCommentKind(headings, "Dragonfly review reply 179d51e7 - 1: fixed")).toBeNull()
+  expect(reviewCommentKind(headings, "LGTM, thanks")).toBeNull()
 })

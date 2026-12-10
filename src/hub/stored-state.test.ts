@@ -72,7 +72,7 @@ test("an observation journaled before pull requests carried their merge commit s
       '"head":"aaa","mergeable":"unknown","reviewDecision":null,"queued":false,"checks":[],"threads":[],"reviews":[],"viewer":"me"}}',
   )
 
-  expect(event).toMatchObject({ facts: { mergeCommit: null } })
+  expect(event).toMatchObject({ facts: { mergeCommit: null, reviewComments: [] } })
 })
 
 test("a task that follows a commit's builds under their first key, the hash alone, still loads", () => {
@@ -93,5 +93,5 @@ test("a pull request stored before the cell remembered how CI and code review la
       '"reviewDecision":null,"queued":false,"ci":{"_tag":"Running"},"threads":[],"reviews":[],"viewer":"me","subscribers":[]}',
   )
 
-  expect(state).toMatchObject({ finished: null, reviewed: null, reviewChecks: [] })
+  expect(state).toMatchObject({ finished: null, reviewed: null, reviewChecks: [], reviewComments: null })
 })
