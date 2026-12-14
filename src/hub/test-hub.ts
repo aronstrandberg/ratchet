@@ -12,6 +12,7 @@ import { AlertFeedEntity, alertFeedMachine } from "./alert-feed.ts"
 import { CoordinatorEntity, coordinatorMachine } from "./coordinator.ts"
 import { DecisionEntity, decisionMachine } from "./decision.ts"
 import * as Briefs from "./briefs.ts"
+import * as Delegation from "./delegation.ts"
 import * as Reports from "./reports.ts"
 import * as Decisions from "./decisions.ts"
 import { IncidentEntity, incidentMachine } from "./incident.ts"
@@ -44,6 +45,14 @@ const sqlite = (): Index.Database => {
   }
 }
 
+/** A session the hub started with SessionControl.start. */
+export interface Started {
+  readonly from: SessionId
+  readonly id: SessionId
+  readonly title: string
+  readonly prompt: string
+}
+
 /** What a test sets up outside the hub, and what it reads back of what the hub did there. */
 export interface Outside {
   /** Puts a resource into its own system, or replaces what that system holds for it. */
@@ -54,6 +63,8 @@ export interface Outside {
   readonly wakes: Effect.Effect<ReadonlyArray<Wake>>
   /** The tasks written into sessions' metadata, in order. */
   readonly recorded: Effect.Effect<ReadonlyArray<{ readonly session: SessionId; readonly task: TaskId }>>
+  /** The sessions the hub started, in order. */
+  readonly started: Effect.Effect<ReadonlyArray<Started>>
 }
 
 /** The test's hold on OpenCode and on the systems resources live in. */
@@ -66,10 +77,12 @@ const outside = Layer.unwrap(
     const wakes = yield* Ref.make<ReadonlyArray<Wake>>([])
     const recorded = yield* Ref.make<ReadonlyArray<{ readonly session: SessionId; readonly task: TaskId }>>([])
     let forks = 0
+    const started = yield* Ref.make<ReadonlyArray<Started>>([])
 
     const control = SessionControl.Service.of({
       recordTask: (session, task) => Ref.update(recorded, (all) => [...all, { session, task }]),
       fork: () => Effect.sync(() => SessionId.make(`ses_fork${++forks}`)),
+      start: (from, id, title, prompt) => Ref.update(started, (all) => [...all, { from, id, title, prompt }]),
       wake: (wake) =>
         Effect.flatMap(Ref.get(refusing), (refuse) =>
           refuse
@@ -101,6 +114,7 @@ const outside = Layer.unwrap(
           refuseWakes: (refuse) => Ref.set(refusing, refuse),
           wakes: Ref.get(wakes),
           recorded: Ref.get(recorded),
+          started: Ref.get(started),
         }),
       ),
     )
@@ -128,7 +142,15 @@ export const layer = (
   wake: WakePolicy.WakePolicy = WakePolicy.WakePolicy.cases.Everybody.make({}),
   gathering: Wakes.Config = { quiet: 0, most: 0 },
 ) =>
-  Layer.mergeAll(Resources.layerWithoutDependencies, Decisions.layerWithoutDependencies, Briefs.layerWithoutDependencies, Reports.layerWithoutDependencies).pipe(
+  Delegation.layerWithoutDependencies.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Resources.layerWithoutDependencies,
+        Decisions.layerWithoutDependencies,
+        Briefs.layerWithoutDependencies,
+        Reports.layerWithoutDependencies,
+      ),
+    ),
     Layer.provideMerge(Layer.mergeAll(Tasks.layerWithoutDependencies, Wakes.layerWithoutDependencies(gathering))),
     Layer.provideMerge(Cells.layerWithoutDependencies),
     Layer.provideMerge(Layer.mergeAll(Index.layer(sqlite()), outside, Layer.succeed(WakePolicy.Service, wake))),

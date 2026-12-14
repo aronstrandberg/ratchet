@@ -27,6 +27,11 @@ export const layer = (
         Effect.flatMap(decodeSession),
         Effect.mapError((cause) => new SessionControl.SessionControlFailed({ operation: "fork", session, cause })),
       ),
+    start: (from, id, title, prompt) =>
+      Effect.tryPromise({
+        try: () => gateway.startSession(from, id, title, prompt),
+        catch: (cause) => new SessionControl.SessionControlFailed({ operation: "start", session: id, cause }),
+      }),
     wake: (wake) =>
       Effect.tryPromise({
         try: () => gateway.wake(wake),

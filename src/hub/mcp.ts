@@ -9,6 +9,7 @@ import { PullRequestRef } from "../protocol/pull-request.ts"
 import { Relation, ResourceRef, parseReference } from "../protocol/resource.ts"
 import type { CellUnavailable } from "./cells.ts"
 import * as Briefs from "./briefs.ts"
+import * as Delegation from "./delegation.ts"
 import * as Reports from "./reports.ts"
 import * as Decisions from "./decisions.ts"
 import { type Services, runtime } from "./cluster.ts"
@@ -154,6 +155,33 @@ const TaskBriefSet = Tool.make("task_brief_set", {
     }),
   }),
   success: Briefs.BriefView,
+  failure: Failure,
+  failureMode: "return",
+  dependencies: [McpSchema.McpRequestContext],
+})
+
+const TaskDelegate = Tool.make("task_delegate", {
+  description:
+    "Hand a piece of your task's work to a worker: a child task with its own brief, and a new session with no history that starts by reading it. Write the brief for a reader who has not seen this session: the goal, what done means, constraints and standing instructions, and link the context (pull requests, Linear issues, reports, files) instead of copying it. Shared background belongs in your own task's brief (task_brief_set), which the worker reads too. The worker reports with task_report and asks you its decisions; you hear of both without polling. Prefer this to task_fork, which copies your whole history.",
+  parameters: Schema.Struct({
+    title: Schema.String.annotate({ description: "The worker's task, as it should read on a board." }),
+    brief: Brief.fields.text.annotate({ description: "The worker's brief, as Markdown, in at most 16,000 characters." }),
+    links: Schema.optional(Brief.fields.links).annotate({
+      description:
+        "Up to 40 links to the context: target is a pull request (owner/repo#12), a Linear issue (DX-1550), a URL or a file path; why says in a sentence what it is for. Pull requests and issues are attached to the worker's task, so it sees their live state.",
+    }),
+  }),
+  success: Delegation.Delegated,
+  failure: Failure,
+  failureMode: "return",
+  dependencies: [McpSchema.McpRequestContext],
+})
+
+const TaskChildren = Tool.make("task_children", {
+  description:
+    "List the workers of this session's task: each one's state, last report, brief version, what it follows with its status, its open decisions and when it last changed. Read it instead of reading the workers' sessions.",
+  parameters: Schema.Struct({ task: taskParameter }),
+  success: Delegation.Workers,
   failure: Failure,
   failureMode: "return",
   dependencies: [McpSchema.McpRequestContext],
@@ -416,6 +444,8 @@ const SessionTools = Toolkit.make(
   TaskBrief,
   TaskBriefSet,
   TaskReport,
+  TaskDelegate,
+  TaskChildren,
   PrRegister,
   PrSetStatus,
   PrList,
@@ -504,7 +534,7 @@ const explain = Match.type<ToolFailure>().pipe(
   Match.tagsExhaustive({
     NoTask: ({ session }) =>
       `Ratchet has no task for session ${session} yet. It learns about a session within seconds of its first message.`,
-    NotATaskOfSession: ({ task }) => `This session has not worked on ${task}, so it cannot rename it.`,
+    NotATaskOfSession: ({ task }) => `This session has not worked on ${task}.`,
     NotRegistered: ({ resource }) => `${resource} is not registered on a task of this session. Register it first.`,
     AlreadyOwned: ({ resource, owner }) =>
       `${resource} is the ticket of task ${owner} already, and one task at most owns it. Register it with relation waits_on or context, or work in that task.`,
@@ -557,6 +587,10 @@ const handlers = (env: Env) => {
   const briefs = <A, E extends ToolFailure>(use: (briefs: Briefs.Interface, session: SessionId) => Effect.Effect<A, E>) =>
     Effect.flatMap(caller, (session) => run(Effect.flatMap(Briefs.Service, (service) => use(service, session))))
 
+  const delegation = <A, E extends ToolFailure>(
+    use: (delegation: Delegation.Interface, session: SessionId) => Effect.Effect<A, E>,
+  ) => Effect.flatMap(caller, (session) => run(Effect.flatMap(Delegation.Service, (service) => use(service, session))))
+
   const reports = <A, E extends ToolFailure>(use: (reports: Reports.Interface, session: SessionId) => Effect.Effect<A, E>) =>
     Effect.flatMap(caller, (session) => run(Effect.flatMap(Reports.Service, (service) => use(service, session))))
 
@@ -575,6 +609,9 @@ const handlers = (env: Env) => {
       task_brief: ({ task }) => briefs((service, session) => service.read(session, Option.fromUndefinedOr(task))),
       task_brief_set: ({ task, text, links }) =>
         briefs((service, session) => service.set(session, Option.fromUndefinedOr(task), text, links ?? [])),
+      task_delegate: ({ title, brief, links }) =>
+        delegation((service, session) => service.delegate(session, title, brief, links ?? [])),
+      task_children: ({ task }) => delegation((service, session) => service.workers(session, Option.fromUndefinedOr(task))),
       task_report: ({ state, note, result }) => reports((service, session) => service.report(session, state, note, result ?? null)),
       subagent_declare: ({ session: subagent, kind }) =>
         tasks((service, session) => service.declareSubagent(session, subagent, kind)),

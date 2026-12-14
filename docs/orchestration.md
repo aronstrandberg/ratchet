@@ -19,6 +19,22 @@ the task above. `task_brief_set` writes the brief of the session's task or of a
 child task, and raises its version; the task's other sessions are told without a
 turn. Standing instructions go in the orchestrator's own brief, not in a prompt.
 
+## Reports
+
+A worker tells the task above where its task stands with `task_report`:
+`working`, `waiting`, `blocked`, `needs-parent`, `done` or `abandoned`, a
+one-sentence note and, at the end, a result of at most 2,000 characters. The
+orchestrator's sessions are woken by `needs-parent`, `done` and `abandoned`, get
+a note without a turn for `blocked`, and hear nothing of `working` and
+`waiting`. A report's message has the shape of a resource's, so reports from
+several workers in one burst reach the orchestrator as one message.
+
+A worker that goes quiet wakes the orchestrator too: a task with a brief or a
+report, idle and unchanged for 10 minutes, whose last report says `working` or
+that never reported. The orchestrator hears it once for each quiet spell; the
+worker's next run or report starts a new one. The hub checks every time it
+delivers pending messages, which the gateway asks for every few seconds.
+
 ## Decisions up the tree
 
 A decision raised on a worker's task, one with a brief or a report and a task
@@ -31,27 +47,23 @@ orchestrator when that one orchestrates too, otherwise to the user, whose
 coordinator hears of it and whose inbox lists it; the worker's task then waits
 on the user.
 
+## Delegating
+
+`task_delegate({ title, brief, links })` makes a child task with the brief,
+picks the worker's session ID in OpenCode's shape and binds it to the child
+before the session exists, attaches the links Ratchet can follow (pull requests,
+Linear issues) to the child as context, and starts the session with no history
+in the orchestrator's directory. Its first prompt is a few lines: read the brief
+with `task_brief`, report with `task_report`, ask with `decision_raise`.
+`task_children` lists each worker with its state, last report, brief version,
+what it follows, its open decisions and when it last changed.
+
 ## Still to build
 
-1. Reports from worker to orchestrator: `task_report` with `working`, `waiting`,
-   `blocked`, `needs-parent`, `done` or `abandoned`, a one-line note and, at the
-   end, a short result. The orchestrator is woken by `needs-parent`, `done` and
-   `abandoned`, gets a note for `blocked`, and nothing for the rest.
-2. Wakes without a report: a worker idle for 10 minutes whose last report says
-   `working` wakes the orchestrator; a worker's question or permission request,
-   and its pull request merging or closing, are notes. Everything a parent hears
-   is gathered into one message per burst.
-3. Decisions go up the tree. A worker's `decision_raise` goes to its
-   orchestrator, who answers it or escalates it to Aron with the context it
-   adds. Aron answers in the orchestrator's session or the inbox, and talks to a
-   worker only to dig into detail.
-4. Messages from orchestrator to worker: `task_message`, at most about 1 KB,
+1. Notes without a turn when a worker waits on a question or a permission
+   request, or its pull request merges or closes.
+2. Messages from orchestrator to worker: `task_message`, at most about 1 KB,
    steering a running worker and waking an idle one. A parent and its children
    only. At most 5 turns from messages and reports in 10 minutes, and 20 since
    Aron's last prompt; past that they arrive as notes. Messages to a worker Aron
    prompted in the last hour are held, and the orchestrator is told why.
-5. `task_delegate({ title, brief, links })`: a child task with its brief, whose
-   links Ratchet can follow attached as context, and a fresh session that starts
-   by reading it.
-6. `task_children`: each worker's state, last report, pull requests, open
-   decisions and idle time.
