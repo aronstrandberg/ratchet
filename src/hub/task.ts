@@ -38,6 +38,8 @@ const OpenDecision = Schema.Struct({
   question: Schema.String,
   /** Whether the session waits for the answer. Otherwise it acts on the recommended option meanwhile. */
   waits: Schema.Boolean,
+  /** Whether an orchestrator answers it, not the user, so it does not put the task in `NeedsMe`. */
+  forParent: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 })
 
 /** A pointer from a brief to its context: a pull request, an issue, a report or a file, and why it matters. */
@@ -212,7 +214,7 @@ const settle = (details: Details) => {
     (attachment) => attachment.ended === null && attachment.status === "waiting-user",
   )
 
-  const decided = details.decisions.some((decision) => decision.waits)
+  const decided = details.decisions.some((decision) => decision.waits && !decision.forParent)
 
   if (details.questions.length > 0 || waitsOnMe || decided) return TaskState.NeedsMe(details)
 
@@ -370,7 +372,7 @@ export const taskMachine = Machine.make({
       ...detailsOf(state),
       decisions: [
         ...without(state.decisions, (d) => d.id === event.id),
-        { id: event.id, question: event.question, waits: event.waits },
+        { id: event.id, question: event.question, waits: event.waits, forParent: event.forParent },
       ],
     }),
   )

@@ -3,6 +3,7 @@ import { Effect, Option, Result } from "effect"
 import { Answer, DecisionKind, type DecisionSpec } from "../protocol/decision.ts"
 import { SessionId } from "../protocol/ids.ts"
 import { SessionFact, SessionOrigin } from "../protocol/session.ts"
+import * as Briefs from "./briefs.ts"
 import * as Decisions from "./decisions.ts"
 import * as Index from "./index-store.ts"
 import * as Tasks from "./tasks.ts"
@@ -149,17 +150,17 @@ test("the coordinator hears of a decision without a turn, and its answer wakes t
       yield* decisions.seat(coordinator, false)
       expect((yield* Effect.flip(decisions.seat(session, false)))._tag).toBe("SeatTaken")
       const own = yield* decisions.raise(coordinator, reversible, Option.none())
-      const chooseOwn = decisions.answerAsCoordinator(coordinator, own.decision, Answer.cases.Chose.make({ option: "golink" }), "")
+      const chooseOwn = decisions.answerFrom(coordinator, own.decision, Answer.cases.Chose.make({ option: "golink" }), "")
       expect((yield* Effect.flip(chooseOwn))._tag).toBe("OwnDecision")
       yield* decisions.close(coordinator, own.decision, Option.none(), "Not needed.")
       const raised = yield* decisions.raise(session, waits, Option.none())
       const chose = Answer.cases.Chose.make({ option: "golink" })
 
-      expect((yield* Effect.flip(decisions.answerAsCoordinator(session, raised.decision, chose, "")))._tag).toBe(
+      expect((yield* Effect.flip(decisions.answerFrom(session, raised.decision, chose, "")))._tag).toBe(
         "NotCoordinator",
       )
 
-      yield* decisions.answerAsCoordinator(coordinator, raised.decision, chose, "")
+      yield* decisions.answerFrom(coordinator, raised.decision, chose, "")
       const wakes = yield* outside.wakes
 
       expect(wakes.slice(2).map((wake) => [wake.session, wake.id, wake.resume, wake.card === null ? null : (wake.card.ending?._tag ?? "open")])).toEqual([
@@ -194,5 +195,74 @@ test("a raise sent again names the same decision, and of two answers at once onl
 
       const repeated = yield* Effect.flip(decisions.raise(session, waits, Option.none()))
       expect(repeated._tag).toBe("InvalidDecision")
+    }),
+  ))
+
+test("a worker's decision goes to its orchestrator, who answers it, and stays out of the user's inbox", () =>
+  run(
+    Effect.gen(function* () {
+      const { tasks, decisions, index, outside } = yield* setUp
+      const worker = SessionId.make("ses_w")
+
+      yield* tasks.observe([
+        SessionFact.cases.Opened.make({
+          session: worker,
+          title: "Grow ci-amd64",
+          origin: SessionOrigin.cases.Fork.make({ of: session }),
+          running: false,
+          subagents: [],
+          questions: [],
+        }),
+      ])
+      const child = yield* tasks.taskOf(worker)
+      yield* Effect.flatMap(Briefs.Service, (briefs) => briefs.set(session, Option.some(child), "Grow the pool.", []))
+      const before = (yield* outside.wakes).length
+
+      const raised = yield* decisions.raise(worker, waits, Option.none())
+
+      expect((yield* tasks.current(worker)).state).toBe("Idle")
+      expect((yield* index.inbox).waiting).toEqual([])
+      const asked = (yield* outside.wakes).slice(before)
+      expect(asked.map((wake) => [wake.session, wake.resume])).toEqual([[session, true]])
+      expect(asked[0]?.text).toContain("decision_escalate")
+
+      yield* decisions.answerFrom(session, raised.decision, Answer.cases.Chose.make({ option: "golink" }), "")
+
+      const answered = (yield* outside.wakes).at(-1)
+      expect(answered?.session).toBe(worker)
+      expect(answered?.text).toContain("your orchestrator answered")
+    }),
+  ))
+
+test("an orchestrator hands a worker's decision up to the user with its note, and the worker's task then waits on the user", () =>
+  run(
+    Effect.gen(function* () {
+      const { tasks, decisions, index } = yield* setUp
+      const worker = SessionId.make("ses_w")
+
+      yield* tasks.observe([
+        SessionFact.cases.Opened.make({
+          session: worker,
+          title: "Grow ci-amd64",
+          origin: SessionOrigin.cases.Fork.make({ of: session }),
+          running: false,
+          subagents: [],
+          questions: [],
+        }),
+      ])
+      const child = yield* tasks.taskOf(worker)
+      yield* Effect.flatMap(Briefs.Service, (briefs) => briefs.set(session, Option.some(child), "Grow the pool.", []))
+      const raised = yield* decisions.raise(worker, waits, Option.none())
+
+      const refused = yield* Effect.flip(decisions.escalate(worker, raised.decision, "Mine to hand up."))
+      expect(refused._tag).toBe("NotAddressee")
+
+      yield* decisions.escalate(session, raised.decision, "The golink pool is idle at night, so either works.")
+
+      expect((yield* tasks.current(worker)).state).toBe("NeedsMe")
+      const [card] = (yield* index.inbox).waiting
+      expect(card?.id).toBe(raised.decision)
+      expect(card?.spec.brief).toContain("The golink pool is idle at night")
+      expect(Result.isFailure(yield* Effect.result(decisions.escalate(session, raised.decision, "again")))).toBe(true)
     }),
   ))

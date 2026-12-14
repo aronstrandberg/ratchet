@@ -510,7 +510,8 @@ export const make = (database: Database): Effect.Effect<Interface> =>
         database.run(
           `INSERT INTO decision (id, task, session, state, waits, detail, raised_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
            ON CONFLICT (id) DO UPDATE SET state = excluded.state, detail = excluded.detail, updated_at = excluded.updated_at`,
-          [id, state.task, state.session, state._tag, waits, detail, state.raisedAt, now],
+          // An open decision an orchestrator answers is not the user's, so the inbox, which lists Open, leaves it out.
+          [id, state.task, state.session, closed === null && state.addressee !== null ? "Delegated" : state._tag, waits, detail, state.raisedAt, now],
         ),
       )
     })
