@@ -180,7 +180,7 @@ const TaskDelegate = Tool.make("task_delegate", {
 
 const TaskMessage = Tool.make("task_message", {
   description:
-    "Send a short message to the task right below yours (a worker) or right above it (your orchestrator). It reaches every session of that task: a running one reads it in its current turn, an idle one is woken. Use it to steer a worker or answer its question; use task_report for where your own task stands, and decision_raise for a choice. A worker Aron prompted within the last hour does not take messages, since he is steering it. When tasks have woken each other more than 5 times in 10 minutes, or 20 times since Aron last prompted any task above, a message arrives without starting a turn.",
+    "Send a short message to the task right below yours (a worker) or right above it (your orchestrator). It reaches every session of that task: a running one reads it in its current turn, an idle one is woken. Use it to steer a worker or answer its question; use task_report for where your own task stands, and decision_raise for a choice. When Aron prompted the worker within the last hour, the message still goes, the worker is told his instructions win where they disagree, and the result says when he prompted it. When tasks have woken each other more than 5 times in 10 minutes, or 20 times since Aron last prompted any task above, a message arrives without starting a turn.",
   parameters: Schema.Struct({
     task: TaskId.annotate({ description: "The task to send to: a worker of yours (task_children lists them) or your orchestrator." }),
     text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(Messages.messageLength)).annotate({
@@ -537,7 +537,6 @@ type ToolFailure =
   | Briefs.NotYourTask
   | Briefs.UnknownTask
   | Messages.NotRelated
-  | Messages.HeldForUser
   | NoAnswer
   | UnknownReference
   | ResourceNotFound
@@ -567,7 +566,6 @@ const explain = Match.type<ToolFailure>().pipe(
     NotYourTask: (failure) => failure.message,
     UnknownTask: (failure) => `${failure.message}. task_current names this session's task.`,
     NotRelated: (failure) => `${failure.message}. task_children lists your workers.`,
-    HeldForUser: (failure) => `${failure.message}. Ask Aron, or wait.`,
     OwnDecision: (failure) => `${failure.message}, in the session that raised it.`,
     NotAddressee: (failure) =>
       `${failure.message}: a worker's decision is answered by the orchestrator it was raised to, and the user's by the coordinator.`,
