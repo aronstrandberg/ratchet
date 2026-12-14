@@ -97,6 +97,11 @@ const details = {
   decisions: Schema.Array(OpenDecision).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   brief: Schema.NullOr(Brief).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   report: Schema.NullOr(Report).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  /**
+   * When the task above was told that this task went quiet, or null since its session last ran or reported. The
+   * task above hears it once for each time the task goes quiet.
+   */
+  stallTold: Schema.NullOr(Schema.Number).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 }
 
 type Details = Schema.Struct.Type<typeof details>
@@ -181,6 +186,8 @@ export const TaskEvent = Event({
   BriefSet: { text: Brief.fields.text, links: Brief.fields.links, session: SessionId },
   /** A session of the task reported where it stands to the task above. */
   Reported: Report.fields,
+  /** The task above was told that this task went quiet. */
+  StallTold: { at: Schema.Number },
 })
 
 const open = [TaskState.NeedsMe, TaskState.Working, TaskState.Watching, TaskState.Idle] as const
@@ -197,6 +204,7 @@ const detailsOf = (state: Details): Details => ({
   decisions: state.decisions,
   brief: state.brief,
   report: state.report,
+  stallTold: state.stallTold,
 })
 
 const settle = (details: Details) => {
@@ -238,6 +246,7 @@ export const taskMachine = Machine.make({
       decisions: [],
       brief: null,
       report: null,
+      stallTold: null,
     }),
   )
   .on(open, TaskEvent.Observed, ({ state, event }) => {
@@ -245,6 +254,7 @@ export const taskMachine = Machine.make({
 
     return settle({
       ...detailsOf(state),
+      stallTold: event.running ? null : state.stallTold,
       running: [...without(state.running, (s) => s === event.session), ...(event.running ? [event.session] : [])],
       subagents: [
         ...without(state.subagents, (s) => s.of === event.session),
@@ -260,6 +270,7 @@ export const taskMachine = Machine.make({
   .on(open, TaskEvent.SessionStarted, ({ state, event }) =>
     settle({
       ...detailsOf(state),
+      stallTold: null,
       running: [...without(state.running, (s) => s === event.session), event.session],
     }),
   )
@@ -385,8 +396,11 @@ export const taskMachine = Machine.make({
     settle({
       ...detailsOf(state),
       report: { state: event.state, note: event.note, result: event.result, session: event.session, at: event.at },
+      stallTold: null,
     }),
   )
+
+  .on(open, TaskEvent.StallTold, ({ state, event }) => settle({ ...detailsOf(state), stallTold: event.at }))
 
 /** A task as a cell: one per task ID. */
 export const TaskEntity = toEntity(taskMachine, { type: "Task" })
