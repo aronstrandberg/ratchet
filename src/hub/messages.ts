@@ -11,7 +11,7 @@ import * as Wakes from "./wakes.ts"
 /** The longest message between tasks, in characters. */
 export const messageLength = 1_000
 
-/** How long after the user prompted a worker messages from its orchestrator are refused. */
+/** How long after the user prompted a worker a message from its orchestrator says so. */
 export const userHold: Duration.Input = "1 hour"
 
 /** Messages go only between a task and the task right above or below it. */
@@ -21,23 +21,14 @@ export class NotRelated extends Schema.TaggedError<NotRelated>()("NotRelated", {
   }
 }
 
-/** The user prompted the worker lately, so its orchestrator does not steer it. */
-export class HeldForUser extends Schema.TaggedError<HeldForUser>()("HeldForUser", {
-  task: TaskId,
-  session: SessionId,
-  at: Schema.Number,
-}) {
-  override get message(): string {
-    return `Aron prompted ${this.session} of ${this.task} at ${new Date(this.at).toISOString()}, within the last hour, so messages to it are held: he is steering it himself`
-  }
-}
-
 export const Sent = Schema.Struct({
   task: TaskId,
   /** How many of the task's sessions the message reached now. */
   reached: Schema.Number,
   /** Whether it started a turn there. A message past the guard on turns between tasks waits for the next one. */
   turn: Schema.Boolean,
+  /** When Aron last prompted the worker, if within the last hour: he may be steering it too. Null otherwise. */
+  aronPromptedAt: Schema.NullOr(Schema.Number),
 })
 
 export type Sent = typeof Sent.Type
@@ -50,7 +41,7 @@ export interface Interface {
     session: SessionId,
     to: TaskId,
     text: string,
-  ) => Effect.Effect<Sent, Tasks.NoTask | UnknownTask | NotRelated | HeldForUser | Failure>
+  ) => Effect.Effect<Sent, Tasks.NoTask | UnknownTask | NotRelated | Failure>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@ratchet/hub/Messages") {}
@@ -74,15 +65,10 @@ export const make = Effect.gen(function* () {
     if (!down && sender.parent !== to) return yield* new NotRelated({ from, to })
     const at = yield* Clock.currentTimeMillis
 
-    if (down) {
-      for (const worker of target.sessions) {
-        const prompted = yield* guard.lastPrompt([worker])
+    const prompted = down ? yield* guard.lastPrompt(target.sessions) : null
 
-        if (prompted !== null && prompted > at - Duration.toMillis(Duration.fromInputUnsafe(userHold))) {
-          return yield* new HeldForUser({ task: to, session: worker, at: prompted })
-        }
-      }
-    }
+    const aronPromptedAt =
+      prompted !== null && prompted > at - Duration.toMillis(Duration.fromInputUnsafe(userHold)) ? prompted : null
 
     const turn = yield* guard.claim(to, at)
 
@@ -94,6 +80,9 @@ export const make = Effect.gen(function* () {
       text.trim(),
       "",
       `Answer with task_message to ${from}${down ? ", or tell where you stand with task_report" : ""}.`,
+      ...(aronPromptedAt === null
+        ? []
+        : ["Aron prompted you within the last hour too. Where his instructions and this message disagree, follow his and tell your orchestrator."]),
       ...(turn ? [] : ["(Held to the next turn: tasks have woken each other often lately.)"]),
     ].join("\n")
 
@@ -103,7 +92,7 @@ export const make = Effect.gen(function* () {
       reached += yield* wakes.send(to, { id: `message:${from}:${at}:${reader}`, session: reader, text: body, resume: turn, at })
     }
 
-    return { task: to, reached, turn }
+    return { task: to, reached, turn, aronPromptedAt }
   })
 
   return Service.of({ send })
