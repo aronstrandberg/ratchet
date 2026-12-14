@@ -12,6 +12,7 @@ import { AlertFeedEntity, alertFeedMachine } from "./alert-feed.ts"
 import { CoordinatorEntity, coordinatorMachine } from "./coordinator.ts"
 import { DecisionEntity, decisionMachine } from "./decision.ts"
 import * as Briefs from "./briefs.ts"
+import * as Reports from "./reports.ts"
 import * as Decisions from "./decisions.ts"
 import { IncidentEntity, incidentMachine } from "./incident.ts"
 import * as Index from "./index-store.ts"
@@ -72,7 +73,7 @@ const cells = (env: Env, config: Config.Hub) =>
 
 /** The hub: its application services on the cells, the D1 index and the gateway's binding. */
 const layer = (env: Env, config: Config.Hub) =>
-  Layer.mergeAll(Resources.layerWithoutDependencies, Decisions.layerWithoutDependencies, Briefs.layerWithoutDependencies).pipe(
+  Layer.mergeAll(Resources.layerWithoutDependencies, Decisions.layerWithoutDependencies, Briefs.layerWithoutDependencies, Reports.layerWithoutDependencies).pipe(
     Layer.provideMerge(Layer.mergeAll(Tasks.layerWithoutDependencies, Wakes.layerWithoutDependencies({ quiet: "30 seconds", most: "2 minutes" }))),
     Layer.provideMerge(Cells.layerWithoutDependencies),
     Layer.provideMerge(
