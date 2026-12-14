@@ -217,6 +217,10 @@ export interface Interface {
   readonly tasksWithUndelivered: Effect.Effect<ReadonlyArray<TaskId>, IndexError>
   /** The tasks below another that are idle and have not changed after `before`, in milliseconds since the epoch. */
   readonly quietChildren: (before: number) => Effect.Effect<ReadonlyArray<TaskId>, IndexError>
+  /** The tasks right below a task, with when each last changed, the oldest first. */
+  readonly childrenOf: (
+    task: TaskId,
+  ) => Effect.Effect<ReadonlyArray<{ readonly id: TaskId; readonly updatedAt: number }>, IndexError>
   /** Writes a decision's row. A decision that was never raised has no row. */
   readonly putDecision: (id: DecisionId, state: DecisionState) => Effect.Effect<void, IndexError>
   readonly inbox: Effect.Effect<Inbox, IndexError>
@@ -481,6 +485,18 @@ export const make = (database: Database): Effect.Effect<Interface> =>
         Effect.withSpan("Index.quietChildren"),
       )
 
+    const childrenOf = (task: TaskId) =>
+      run("children", () =>
+        database.all("SELECT id, updated_at AS updatedAt FROM task WHERE parent = ?1 ORDER BY updated_at", [task]),
+      ).pipe(
+        Effect.flatMap((rows) =>
+          Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: TaskId, updatedAt: Schema.Number })))(rows).pipe(
+            Effect.mapError(failed("children")),
+          ),
+        ),
+        Effect.withSpan("Index.childrenOf"),
+      )
+
     const tasksWithUndelivered = run("undelivered", () =>
       database.all("SELECT id FROM task WHERE json_extract(detail, '$.undelivered') > 0"),
     ).pipe(
@@ -577,6 +593,7 @@ export const make = (database: Database): Effect.Effect<Interface> =>
       resources,
       tasksWithUndelivered,
       quietChildren,
+      childrenOf,
     })
   })
 

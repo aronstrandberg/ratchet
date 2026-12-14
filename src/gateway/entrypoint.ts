@@ -85,6 +85,23 @@ export class Gateway extends WorkerEntrypoint<Env> {
     )
   }
 
+  /** Starts a session with the given ID and no history in the directory of `from`, names it and prompts it. */
+  async startSession(
+    from: typeof SessionId.Encoded,
+    id: typeof SessionId.Encoded,
+    title: string,
+    prompt: string,
+  ): Promise<void> {
+    return this.#run(
+      Effect.gen(function* () {
+        const opencode = yield* OpenCode.Service
+        const decode = Schema.decodeEffect(SessionId)
+
+        return yield* opencode.start(yield* decode(from), yield* decode(id), title, prompt)
+      }),
+    )
+  }
+
   /** Forks a session, names the fork and prompts it. Returns the fork's session ID. */
   async forkSession(session: typeof SessionId.Encoded, title: string, prompt: string): Promise<string> {
     return this.#run(

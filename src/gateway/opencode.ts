@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Clock, Context, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { Sse } from "effect/encoding"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { causeText } from "../failure.ts"
@@ -28,6 +28,7 @@ const SessionInfo = Schema.Struct({
   title: Schema.optional(Schema.String),
   parentID: Schema.optional(SessionId),
   fork: Schema.optional(Schema.Struct({ sessionID: SessionId })),
+  location: Schema.optional(Schema.Struct({ directory: Schema.String })),
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   time: Schema.Struct({
     created: Schema.Number,
@@ -74,6 +75,11 @@ export interface Interface {
    * The fork starts in the directory of the session it came from.
    */
   readonly fork: (id: SessionId, title: string, prompt: string) => Effect.Effect<SessionId, OpenCodeUnavailable>
+  /**
+   * Starts a session with the given ID and no history in the directory of `from`, names it and gives it its first
+   * prompt. OpenCode returns a session that exists already unchanged, so a start sent again adds nothing.
+   */
+  readonly start: (from: SessionId, id: SessionId, title: string, prompt: string) => Effect.Effect<void, OpenCodeUnavailable>
   /**
    * Puts a wake-up into its session and lets the session run. OpenCode admits the message durably, so it
    * survives a restart.
@@ -490,6 +496,31 @@ export const make = (config: Config): Effect.Effect<Interface, never, HttpClient
       Effect.mapError(failed("fork")),
     )
 
+    const start = Effect.fn("OpenCode.start")(
+      function* (from: SessionId, id: SessionId, title: string, prompt: string) {
+        const origin = yield* HttpClientRequest.get(`/api/session/${from}`).pipe(
+          http.execute,
+          Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ data: SessionInfo }))),
+        )
+
+        // Without a location of its own, OpenCode starts the session in its own working directory.
+        const directory = origin.data.location?.directory
+        const body = { id, title, location: directory === undefined ? null : { directory } }
+
+        const created = yield* HttpClientRequest.post("/api/session").pipe(
+          HttpClientRequest.bodyJsonUnsafe(body),
+          http.execute,
+          Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ data: SessionInfo }))),
+        )
+
+        // A session that existed already has had its first prompt.
+        if (created.data.time.created < (yield* Clock.currentTimeMillis) - 60_000) return
+
+        yield* HttpClientRequest.post(`/api/session/${id}/prompt`).pipe(HttpClientRequest.bodyJsonUnsafe({ text: prompt }), http.execute)
+      },
+      Effect.mapError(failed("start")),
+    )
+
     const wake = Effect.fn("OpenCode.wake")(
       function* (wake: Wake) {
         const id = yield* messageId(wake)
@@ -545,6 +576,7 @@ export const make = (config: Config): Effect.Effect<Interface, never, HttpClient
       session: (id) => read(id).pipe(Effect.mapError(failed("read session"))),
       recordTask,
       fork,
+      start,
       wake,
       running,
       recent,
