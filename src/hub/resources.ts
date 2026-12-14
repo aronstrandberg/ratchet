@@ -268,7 +268,7 @@ const wakeText = (label: string, relevant: ReadonlyArray<Notice>, subject: Subje
     ...(subject.said === null
       ? []
       : [`You last said of your work on it: ${subject.said.status}${subject.said.note === "" ? "" : `, "${subject.said.note}"`}.`]),
-    "This is an automatic notification, not a message from Aron. Read it at its source before you act on it.",
+    "This is an automatic notification, not a message from the user. Read it at its source before you act on it.",
   ].join("\n")
 
 /** Builds the resources on the cells, the tasks, the index, the gateway's reads and the messages to sessions. */

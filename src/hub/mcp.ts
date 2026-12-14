@@ -180,7 +180,7 @@ const TaskDelegate = Tool.make("task_delegate", {
 
 const TaskMessage = Tool.make("task_message", {
   description:
-    "Send a short message to the task right below yours (a worker) or right above it (your orchestrator). It reaches every session of that task: a running one reads it in its current turn, an idle one is woken. Use it to steer a worker or answer its question; use task_report for where your own task stands, and decision_raise for a choice. When Aron prompted the worker within the last hour, the message still goes, the worker is told his instructions win where they disagree, and the result says when he prompted it. When tasks have woken each other more than 5 times in 10 minutes, or 20 times since Aron last prompted any task above, a message arrives without starting a turn.",
+    "Send a short message to the task right below yours (a worker) or right above it (your orchestrator). It reaches every session of that task: a running one reads it in its current turn, an idle one is woken. Use it to steer a worker or answer its question; use task_report for where your own task stands, and decision_raise for a choice. When the user prompted the worker within the last hour, the message still goes, the worker is told the user's instructions win where they disagree, and the result says when they prompted it. When tasks have woken each other more than 5 times in 10 minutes, or 20 times since the user last prompted any task above, a message arrives without starting a turn.",
   parameters: Schema.Struct({
     task: TaskId.annotate({ description: "The task to send to: a worker of yours (task_children lists them) or your orchestrator." }),
     text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(Messages.messageLength)).annotate({

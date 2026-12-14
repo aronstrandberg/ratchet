@@ -27,8 +27,8 @@ export const Sent = Schema.Struct({
   reached: Schema.Number,
   /** Whether it started a turn there. A message past the guard on turns between tasks waits for the next one. */
   turn: Schema.Boolean,
-  /** When Aron last prompted the worker, if within the last hour: he may be steering it too. Null otherwise. */
-  aronPromptedAt: Schema.NullOr(Schema.Number),
+  /** When the user last prompted the worker, if within the last hour: they may be steering it too. Null otherwise. */
+  userPromptedAt: Schema.NullOr(Schema.Number),
 })
 
 export type Sent = typeof Sent.Type
@@ -67,7 +67,7 @@ export const make = Effect.gen(function* () {
 
     const prompted = down ? yield* guard.lastPrompt(target.sessions) : null
 
-    const aronPromptedAt =
+    const userPromptedAt =
       prompted !== null && prompted > at - Duration.toMillis(Duration.fromInputUnsafe(userHold)) ? prompted : null
 
     const turn = yield* guard.claim(to, at)
@@ -80,9 +80,9 @@ export const make = Effect.gen(function* () {
       text.trim(),
       "",
       `Answer with task_message to ${from}${down ? ", or tell where you stand with task_report" : ""}.`,
-      ...(aronPromptedAt === null
+      ...(userPromptedAt === null
         ? []
-        : ["Aron prompted you within the last hour too. Where his instructions and this message disagree, follow his and tell your orchestrator."]),
+        : ["The user prompted you within the last hour too. Where their instructions and this message disagree, follow theirs and tell your orchestrator."]),
       ...(turn ? [] : ["(Held to the next turn: tasks have woken each other often lately.)"]),
     ].join("\n")
 
@@ -92,7 +92,7 @@ export const make = Effect.gen(function* () {
       reached += yield* wakes.send(to, { id: `message:${from}:${at}:${reader}`, session: reader, text: body, resume: turn, at })
     }
 
-    return { task: to, reached, turn, aronPromptedAt }
+    return { task: to, reached, turn, userPromptedAt }
   })
 
   return Service.of({ send })

@@ -2,7 +2,7 @@
 
 How a session hands work to other sessions and follows it through Ratchet, in
 place of long prompts and a timer that wakes the orchestrator to read its
-workers. Agreed with Aron on 14 December 2026.
+workers. Agreed on 14 December 2026.
 
 ## The tree
 
@@ -63,14 +63,15 @@ what it follows, its open decisions and when it last changed.
 `task_message({ task, text })` sends at most 1,000 characters to the task right
 above or right below the sender's, and reaches every session of it: a running
 one reads it in its turn, an idle one is woken. The worker's first prompt is a
-message from Ratchet, not a user prompt, so it does not count as Aron's.
+message from Ratchet, not a user prompt, so it does not count as the user's.
 
-A message to a worker Aron prompted within the last hour still goes: the worker
-is told his instructions win where they disagree, and the orchestrator's result
-says when he prompted it. Messages and reports that ask for a turn pass a guard
-on the receiving task: at most 5 such turns in 10 minutes, and 20 since Aron
-last prompted the task or any task above it. Past the guard they arrive without
-a turn, and the agent reads them with its next one.
+A message to a worker the user prompted within the last hour still goes: the
+worker is told the user's instructions win where they disagree, and the
+orchestrator's result says when the user prompted it. Messages and reports that
+ask for a turn pass a guard on the receiving task: at most 5 such turns in 10
+minutes, and 20 since the user last prompted the task or any task above it. Past
+the guard they arrive without a turn, and the agent reads them with its next
+one.
 
 ## Still to build
 

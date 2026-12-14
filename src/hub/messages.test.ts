@@ -47,7 +47,7 @@ test("an orchestrator and its worker message each other, and no one else", () =>
 
       const down = yield* messages.send(orchestrator, worker.task, "Do the invoices first.")
 
-      expect(down).toEqual({ task: worker.task, reached: 1, turn: true, aronPromptedAt: null })
+      expect(down).toEqual({ task: worker.task, reached: 1, turn: true, userPromptedAt: null })
       const toWorker = (yield* outside.wakes).at(-1)
       expect(toWorker?.session).toBe(worker.session)
       expect(toWorker?.resume).toBe(true)
@@ -62,7 +62,7 @@ test("an orchestrator and its worker message each other, and no one else", () =>
     }),
   ))
 
-test("a message to a worker Aron prompted within the hour still goes, and both sides hear he is steering it too", () =>
+test("a message to a worker the user prompted within the hour still goes, and both sides hear they are steering it too", () =>
   run(
     Effect.gen(function* () {
       const { worker, messages, outside } = yield* setUp
@@ -70,13 +70,13 @@ test("a message to a worker Aron prompted within the hour still goes, and both s
 
       yield* outside.prompted(worker.session, now - 10 * 60_000)
       const recent = yield* messages.send(orchestrator, worker.task, "Do the invoices first.")
-      expect(recent).toMatchObject({ turn: true, aronPromptedAt: now - 10 * 60_000 })
-      expect((yield* outside.wakes).at(-1)?.text).toContain("follow his")
+      expect(recent).toMatchObject({ turn: true, userPromptedAt: now - 10 * 60_000 })
+      expect((yield* outside.wakes).at(-1)?.text).toContain("follow theirs")
 
       yield* outside.prompted(worker.session, now - 2 * 60 * 60_000)
       const later = yield* messages.send(orchestrator, worker.task, "Do the invoices first.")
-      expect(later.aronPromptedAt).toBeNull()
-      expect((yield* outside.wakes).at(-1)?.text).not.toContain("follow his")
+      expect(later.userPromptedAt).toBeNull()
+      expect((yield* outside.wakes).at(-1)?.text).not.toContain("follow theirs")
     }),
   ))
 

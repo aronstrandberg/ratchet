@@ -111,7 +111,7 @@ export const make = Effect.gen(function* () {
       `- ${line}`,
       ...(result === null ? [] : [`- Result: ${oneLine(result)}`]),
       `It belongs to your task "${above.title}".`,
-      "This is an automatic notification, not a message from Aron. task_children and task_brief say more.",
+      "This is an automatic notification, not a message from the user. task_children and task_brief say more.",
     ].join("\n")
 
     for (const reader of above.sessions) {
