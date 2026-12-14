@@ -61,6 +61,25 @@ export const Brief = Schema.Struct({
 
 export type Brief = typeof Brief.Type
 
+/**
+ * Where a worker's task stands, as its session reports it to the task above. `needs-parent` asks the
+ * orchestrator for direction; `done` and `abandoned` end the work.
+ */
+export const ReportState = Schema.Literals(["working", "waiting", "blocked", "needs-parent", "done", "abandoned"])
+
+export type ReportState = typeof ReportState.Type
+
+/** What a task's session last reported, with when. `result` is a short summary, given with `done` or `abandoned`. */
+export const Report = Schema.Struct({
+  state: ReportState,
+  note: Schema.String.pipe(Schema.check(Schema.isMaxLength(500))),
+  result: Schema.NullOr(Schema.String.pipe(Schema.check(Schema.isMaxLength(2_000)))),
+  session: SessionId,
+  at: Schema.Number,
+})
+
+export type Report = typeof Report.Type
+
 /** A resource a task follows, as the task holds it. */
 export type Attachment = typeof Attachment.Type
 
@@ -77,6 +96,7 @@ const details = {
   outbox: Schema.Array(Wake),
   decisions: Schema.Array(OpenDecision).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   brief: Schema.NullOr(Brief).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  report: Schema.NullOr(Report).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 }
 
 type Details = Schema.Struct.Type<typeof details>
@@ -159,6 +179,8 @@ export const TaskEvent = Event({
   DecisionClosed: { id: DecisionId, wake: Schema.NullOr(Wake) },
   /** A session wrote the task's brief anew. The version follows from the brief before. */
   BriefSet: { text: Brief.fields.text, links: Brief.fields.links, session: SessionId },
+  /** A session of the task reported where it stands to the task above. */
+  Reported: Report.fields,
 })
 
 const open = [TaskState.NeedsMe, TaskState.Working, TaskState.Watching, TaskState.Idle] as const
@@ -174,6 +196,7 @@ const detailsOf = (state: Details): Details => ({
   outbox: state.outbox,
   decisions: state.decisions,
   brief: state.brief,
+  report: state.report,
 })
 
 const settle = (details: Details) => {
@@ -214,6 +237,7 @@ export const taskMachine = Machine.make({
       outbox: [],
       decisions: [],
       brief: null,
+      report: null,
     }),
   )
   .on(open, TaskEvent.Observed, ({ state, event }) => {
@@ -354,6 +378,13 @@ export const taskMachine = Machine.make({
     settle({
       ...detailsOf(state),
       brief: { text: event.text, links: event.links, version: (state.brief?.version ?? 0) + 1 },
+    }),
+  )
+
+  .on(open, TaskEvent.Reported, ({ state, event }) =>
+    settle({
+      ...detailsOf(state),
+      report: { state: event.state, note: event.note, result: event.result, session: event.session, at: event.at },
     }),
   )
 

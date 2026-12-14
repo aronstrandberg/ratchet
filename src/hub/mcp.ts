@@ -9,13 +9,14 @@ import { PullRequestRef } from "../protocol/pull-request.ts"
 import { Relation, ResourceRef, parseReference } from "../protocol/resource.ts"
 import type { CellUnavailable } from "./cells.ts"
 import * as Briefs from "./briefs.ts"
+import * as Reports from "./reports.ts"
 import * as Decisions from "./decisions.ts"
 import { type Services, runtime } from "./cluster.ts"
 import type { IndexError } from "./index-store.ts"
 import type { ResourceNotFound, ResourceNotSignedIn, ResourceUnreadable } from "./resource-source.ts"
 import * as Resources from "./resources.ts"
 import type { SessionControlFailed } from "./session-control.ts"
-import { Brief, SubagentKind } from "./task.ts"
+import { Brief, Report, ReportState, SubagentKind } from "./task.ts"
 import * as Tasks from "./tasks.ts"
 
 const instructions = `Ratchet tracks this session's work as tasks. A session works on one task at a time.
@@ -153,6 +154,22 @@ const TaskBriefSet = Tool.make("task_brief_set", {
     }),
   }),
   success: Briefs.BriefView,
+  failure: Failure,
+  failureMode: "return",
+  dependencies: [McpSchema.McpRequestContext],
+})
+
+const TaskReport = Tool.make("task_report", {
+  description:
+    "Tell the task above yours where your task stands, when you work for an orchestrator. needs-parent asks it for direction and wakes it; done and abandoned end your work, with result, and wake it; blocked reaches it as a note; working and waiting only update its view. Report when the state changes, not on every step.",
+  parameters: Schema.Struct({
+    state: ReportState,
+    note: Report.fields.note.annotate({ description: "One sentence: what you do, what blocks you, or what you need decided." }),
+    result: Schema.optional(Schema.String.pipe(Schema.check(Schema.isMaxLength(2_000)))).annotate({
+      description: "With done or abandoned: what came of the work, its pull requests and what is left, in at most 2,000 characters.",
+    }),
+  }),
+  success: Reports.Reported,
   failure: Failure,
   failureMode: "return",
   dependencies: [McpSchema.McpRequestContext],
@@ -383,6 +400,7 @@ const SessionTools = Toolkit.make(
   SubagentDeclare,
   TaskBrief,
   TaskBriefSet,
+  TaskReport,
   PrRegister,
   PrSetStatus,
   PrList,
@@ -518,6 +536,9 @@ const handlers = (env: Env) => {
   const briefs = <A, E extends ToolFailure>(use: (briefs: Briefs.Interface, session: SessionId) => Effect.Effect<A, E>) =>
     Effect.flatMap(caller, (session) => run(Effect.flatMap(Briefs.Service, (service) => use(service, session))))
 
+  const reports = <A, E extends ToolFailure>(use: (reports: Reports.Interface, session: SessionId) => Effect.Effect<A, E>) =>
+    Effect.flatMap(caller, (session) => run(Effect.flatMap(Reports.Service, (service) => use(service, session))))
+
   const decisions = <A, E extends ToolFailure>(
     use: (decisions: Decisions.Interface, session: SessionId) => Effect.Effect<A, E>,
   ) => Effect.flatMap(caller, (session) => run(Effect.flatMap(Decisions.Service, (service) => use(service, session))))
@@ -533,6 +554,7 @@ const handlers = (env: Env) => {
       task_brief: ({ task }) => briefs((service, session) => service.read(session, Option.fromUndefinedOr(task))),
       task_brief_set: ({ task, text, links }) =>
         briefs((service, session) => service.set(session, Option.fromUndefinedOr(task), text, links ?? [])),
+      task_report: ({ state, note, result }) => reports((service, session) => service.report(session, state, note, result ?? null)),
       subagent_declare: ({ session: subagent, kind }) =>
         tasks((service, session) => service.declareSubagent(session, subagent, kind)),
       pr_register: ({ owner, repo, number, relation }) =>
