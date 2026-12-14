@@ -36,6 +36,15 @@ test("a task stored before tasks held decisions still loads, with no decision op
   expect(isUnborn(state) ? null : state.decisions).toEqual([])
 })
 
+test("a task stored before tasks held a brief still loads, with none", () => {
+  const state = storedTask(
+    '{"_tag":"Idle","title":"t","parent":null,"sessions":["ses_1"],"running":[],"subagents":[],"questions":[],' +
+      '"attachments":[],"outbox":[],"decisions":[]}',
+  )
+
+  expect(isUnborn(state) ? undefined : state.brief).toBeNull()
+})
+
 const storedTaskEvent = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.toCodecJson(taskMachine.eventSchema)))
 
 test("a wake-up queued before wake-ups carried their time still loads, from a snapshot and from the journal", () => {

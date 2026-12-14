@@ -4,17 +4,18 @@ import { HttpRouter } from "effect/http"
 import type { Env } from "../env.ts"
 import { causeText } from "../failure.ts"
 import { Answer, Choice, DecisionId, DecisionKind, DecisionSpec } from "../protocol/decision.ts"
-import { SessionId } from "../protocol/ids.ts"
+import { SessionId, TaskId } from "../protocol/ids.ts"
 import { PullRequestRef } from "../protocol/pull-request.ts"
 import { Relation, ResourceRef, parseReference } from "../protocol/resource.ts"
 import type { CellUnavailable } from "./cells.ts"
+import * as Briefs from "./briefs.ts"
 import * as Decisions from "./decisions.ts"
 import { type Services, runtime } from "./cluster.ts"
 import type { IndexError } from "./index-store.ts"
 import type { ResourceNotFound, ResourceNotSignedIn, ResourceUnreadable } from "./resource-source.ts"
 import * as Resources from "./resources.ts"
 import type { SessionControlFailed } from "./session-control.ts"
-import { SubagentKind } from "./task.ts"
+import { Brief, SubagentKind } from "./task.ts"
 import * as Tasks from "./tasks.ts"
 
 const instructions = `Ratchet tracks this session's work as tasks. A session works on one task at a time.
@@ -121,6 +122,37 @@ const TaskFork = Tool.make("task_fork", {
     }),
   }),
   success: Schema.Struct({ session: SessionId }),
+  failure: Failure,
+  failureMode: "return",
+  dependencies: [McpSchema.McpRequestContext],
+})
+
+const taskParameter = Schema.optional(TaskId).annotate({
+  description: "The task, starting with tsk_. This session's current task when not given.",
+})
+
+const TaskBrief = Tool.make("task_brief", {
+  description:
+    "Read what a task is for: the briefs from the root task down to it, each with its prose and its links to context (pull requests, issues, reports, files). Read it when you start on a task and when Ratchet says it changed. Briefs higher up hold the shared background, the task's own the specifics.",
+  parameters: Schema.Struct({ task: taskParameter }),
+  success: Briefs.BriefChain,
+  failure: Failure,
+  failureMode: "return",
+  dependencies: [McpSchema.McpRequestContext],
+})
+
+const TaskBriefSet = Tool.make("task_brief_set", {
+  description:
+    "Write the brief of this session's task, or of a child task it handed work to: the goal, what done means, constraints and the instructions that stand, as Markdown. Put shared background in the brief of the task above, not in each child's. Link context instead of copying it. Writing replaces the brief and raises its version; the task's other sessions are told without a turn.",
+  parameters: Schema.Struct({
+    task: taskParameter,
+    text: Brief.fields.text.annotate({ description: "The brief, as Markdown, in at most 16,000 characters." }),
+    links: Schema.optional(Brief.fields.links).annotate({
+      description:
+        "Up to 40 links to the task's context: target is a pull request (owner/repo#12), a Linear issue (DX-1550), a URL or a file path; why says in a sentence what it is for.",
+    }),
+  }),
+  success: Briefs.BriefView,
   failure: Failure,
   failureMode: "return",
   dependencies: [McpSchema.McpRequestContext],
@@ -349,6 +381,8 @@ const SessionTools = Toolkit.make(
   TaskRename,
   TaskFork,
   SubagentDeclare,
+  TaskBrief,
+  TaskBriefSet,
   PrRegister,
   PrSetStatus,
   PrList,
@@ -417,6 +451,8 @@ type ToolFailure =
   | Decisions.NotCoordinator
   | Decisions.OwnDecision
   | Decisions.SeatTaken
+  | Briefs.NotYourTask
+  | Briefs.UnknownTask
   | NoAnswer
   | UnknownReference
   | ResourceNotFound
@@ -443,6 +479,8 @@ const explain = Match.type<ToolFailure>().pipe(
     UnknownOption: (failure) => failure.message,
     NotCoordinator: (failure) => `${failure.message}. The user makes a session the coordinator with inbox_watch.`,
     NoAnswer: (failure) => failure.message,
+    NotYourTask: (failure) => failure.message,
+    UnknownTask: (failure) => `${failure.message}. task_current names this session's task.`,
     OwnDecision: (failure) => `${failure.message}, in the session that raised it.`,
     SeatTaken: (failure) =>
       `${failure.message}. Move it here only if the user asked: call inbox_watch again with replace true.`,
@@ -477,6 +515,9 @@ const handlers = (env: Env) => {
     use: (resources: Resources.Interface, session: SessionId) => Effect.Effect<A, E>,
   ) => Effect.flatMap(caller, (session) => run(Effect.flatMap(Resources.Service, (service) => use(service, session))))
 
+  const briefs = <A, E extends ToolFailure>(use: (briefs: Briefs.Interface, session: SessionId) => Effect.Effect<A, E>) =>
+    Effect.flatMap(caller, (session) => run(Effect.flatMap(Briefs.Service, (service) => use(service, session))))
+
   const decisions = <A, E extends ToolFailure>(
     use: (decisions: Decisions.Interface, session: SessionId) => Effect.Effect<A, E>,
   ) => Effect.flatMap(caller, (session) => run(Effect.flatMap(Decisions.Service, (service) => use(service, session))))
@@ -489,6 +530,9 @@ const handlers = (env: Env) => {
         tasks((service, session) => service.rename(session, title, Option.fromUndefinedOr(task))),
       task_fork: ({ title, prompt }) =>
         tasks((service, session) => Effect.map(service.fork(session, title, prompt), (fork) => ({ session: fork }))),
+      task_brief: ({ task }) => briefs((service, session) => service.read(session, Option.fromUndefinedOr(task))),
+      task_brief_set: ({ task, text, links }) =>
+        briefs((service, session) => service.set(session, Option.fromUndefinedOr(task), text, links ?? [])),
       subagent_declare: ({ session: subagent, kind }) =>
         tasks((service, session) => service.declareSubagent(session, subagent, kind)),
       pr_register: ({ owner, repo, number, relation }) =>
