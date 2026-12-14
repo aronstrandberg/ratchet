@@ -1,6 +1,6 @@
 # Direction
 
-The direction Ratchet is to go in. Aron shared this text on 22 November 2026
+The direction Ratchet is to go in. This text was shared on 22 November 2026
 as screenshots of a document. It is copied here word for word, with its line
 breaks, and its formatting as Markdown. In the document, the words
 "Formalizing Fermat's Last Theorem" and "acmecorp.com" are links whose

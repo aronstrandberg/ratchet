@@ -27,7 +27,7 @@ export const partsOf = (text: string): Parts | null => {
 }
 
 const footer =
-  "This is an automatic notification, not a message from Aron. Read each change at its source before you act on it."
+  "This is an automatic notification, not a message from the user. Read each change at its source before you act on it."
 
 /**
  * One wake-up for several about resources, so a session hears a burst of changes, such as a stack that

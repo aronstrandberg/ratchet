@@ -46,7 +46,7 @@ const working: Tools = {
       url: "https://linear.app/lovable/issue/DX-1",
       status: "In Progress",
       statusType: "started",
-      assignee: "aron",
+      assignee: "ada",
       assigneeId: "u-me",
     },
   }),
@@ -59,7 +59,7 @@ const working: Tools = {
       ],
     },
   }),
-  get_user: () => ({ value: { id: "u-me", name: "aron", email: "aron@example.com" } }),
+  get_user: () => ({ value: { id: "u-me", name: "ada", email: "ada@example.com" } }),
   incident_show: (input) =>
     input["id"] === "INC-7"
       ? {
@@ -239,12 +239,12 @@ const issueRead = ReadReply.cases.Read.make({
       title: "Move the export",
       url: "https://linear.app/lovable/issue/DX-1",
       state: { name: "In Progress", type: "started" },
-      assignee: { id: "u-me", name: "aron" },
+      assignee: { id: "u-me", name: "ada" },
       comments: [
         { id: "c1", author: "jifeng" },
         { id: "c2", author: "an integration" },
       ],
-      viewer: { id: "u-me", name: "aron" },
+      viewer: { id: "u-me", name: "ada" },
     },
   }),
 })
