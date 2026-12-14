@@ -63,6 +63,14 @@ State lives in `.alchemy/local` of the service's checkout.
 `scripts/scratch.sh` runs a scratch Ratchet with empty state against a stand-in
 for OpenCode, for trying a change end to end before it is deployed.
 
+## OpenCode plugin
+
+`plugin/register-prs` registers each pull request an agent opens from the shell
+(`gh pr create`, a POST to the pulls API through `gh api`, or a stack tool's
+submit) with Ratchet, as the session that ran the command. OpenCode loads it
+from the service's checkout, `~/.local/share/ratchet/live/plugin/register-prs`,
+which is listed in `opencode.jsonc` of my dotfiles.
+
 ## Checks
 
 `bun run check` runs everything a commit must pass:
