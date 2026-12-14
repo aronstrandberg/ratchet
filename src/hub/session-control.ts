@@ -5,7 +5,7 @@ import type { Wake } from "../protocol/wake.ts"
 
 /** OpenCode did not carry out what the hub asked of a session. */
 export class SessionControlFailed extends Schema.TaggedError<SessionControlFailed>()("SessionControlFailed", {
-  operation: Schema.Literals(["record task", "fork", "start", "wake"]),
+  operation: Schema.Literals(["record task", "fork", "start", "wake", "read prompts"]),
   session: Schema.String,
   cause: Schema.Defect(),
 }) {
@@ -25,6 +25,8 @@ export interface Interface {
    * Starting the same ID again starts nothing new.
    */
   readonly start: (from: SessionId, id: SessionId, title: string, prompt: string) => Effect.Effect<void, SessionControlFailed>
+  /** When the user last prompted the session, in milliseconds since the epoch, or null if never. */
+  readonly lastPrompt: (session: SessionId) => Effect.Effect<number | null, SessionControlFailed>
   /** Puts a wake-up into its session. Sending the same wake-up again adds nothing. */
   readonly wake: (wake: Wake) => Effect.Effect<void, SessionControlFailed>
 }

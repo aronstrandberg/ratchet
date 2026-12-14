@@ -13,6 +13,8 @@ import { CoordinatorEntity, coordinatorMachine } from "./coordinator.ts"
 import { DecisionEntity, decisionMachine } from "./decision.ts"
 import * as Briefs from "./briefs.ts"
 import * as Delegation from "./delegation.ts"
+import * as Messages from "./messages.ts"
+import * as TreeTurns from "./tree-turns.ts"
 import * as Reports from "./reports.ts"
 import * as Decisions from "./decisions.ts"
 import { IncidentEntity, incidentMachine } from "./incident.ts"
@@ -81,9 +83,10 @@ const layer = (env: Env, config: Config.Hub) =>
         Decisions.layerWithoutDependencies,
         Briefs.layerWithoutDependencies,
         Reports.layerWithoutDependencies,
+        Messages.layerWithoutDependencies,
       ),
     ),
-    Layer.provideMerge(Layer.mergeAll(Tasks.layerWithoutDependencies, Wakes.layerWithoutDependencies({ quiet: "30 seconds", most: "2 minutes" }))),
+    Layer.provideMerge(Layer.mergeAll(Tasks.layerWithoutDependencies, TreeTurns.layerWithoutDependencies, Wakes.layerWithoutDependencies({ quiet: "30 seconds", most: "2 minutes" }))),
     Layer.provideMerge(Cells.layerWithoutDependencies),
     Layer.provideMerge(
       Layer.mergeAll(

@@ -30,6 +30,7 @@ const opencode = (running: boolean, answers: ReadonlyMap<string, number> | "fail
       recordTask: () => Effect.die("unused"),
       fork: () => Effect.die("unused"),
       start: () => Effect.die("unused"),
+      lastPrompt: () => Effect.die("unused"),
       wake: (given) => Effect.sync(() => void sent.push(given)),
       running: () => Effect.succeed(running),
       recent: () => Effect.succeed(["[assistant] Pushed aaa and ended my turn."]),

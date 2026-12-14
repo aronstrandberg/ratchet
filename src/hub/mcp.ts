@@ -10,6 +10,7 @@ import { Relation, ResourceRef, parseReference } from "../protocol/resource.ts"
 import type { CellUnavailable } from "./cells.ts"
 import * as Briefs from "./briefs.ts"
 import * as Delegation from "./delegation.ts"
+import * as Messages from "./messages.ts"
 import * as Reports from "./reports.ts"
 import * as Decisions from "./decisions.ts"
 import { type Services, runtime } from "./cluster.ts"
@@ -172,6 +173,21 @@ const TaskDelegate = Tool.make("task_delegate", {
     }),
   }),
   success: Delegation.Delegated,
+  failure: Failure,
+  failureMode: "return",
+  dependencies: [McpSchema.McpRequestContext],
+})
+
+const TaskMessage = Tool.make("task_message", {
+  description:
+    "Send a short message to the task right below yours (a worker) or right above it (your orchestrator). It reaches every session of that task: a running one reads it in its current turn, an idle one is woken. Use it to steer a worker or answer its question; use task_report for where your own task stands, and decision_raise for a choice. A worker Aron prompted within the last hour does not take messages, since he is steering it. When tasks have woken each other more than 5 times in 10 minutes, or 20 times since Aron last prompted any task above, a message arrives without starting a turn.",
+  parameters: Schema.Struct({
+    task: TaskId.annotate({ description: "The task to send to: a worker of yours (task_children lists them) or your orchestrator." }),
+    text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(Messages.messageLength)).annotate({
+      description: "The message, in at most 1,000 characters. Link to anything longer.",
+    }),
+  }),
+  success: Messages.Sent,
   failure: Failure,
   failureMode: "return",
   dependencies: [McpSchema.McpRequestContext],
@@ -446,6 +462,7 @@ const SessionTools = Toolkit.make(
   TaskReport,
   TaskDelegate,
   TaskChildren,
+  TaskMessage,
   PrRegister,
   PrSetStatus,
   PrList,
@@ -519,6 +536,8 @@ type ToolFailure =
   | Decisions.ForTheUser
   | Briefs.NotYourTask
   | Briefs.UnknownTask
+  | Messages.NotRelated
+  | Messages.HeldForUser
   | NoAnswer
   | UnknownReference
   | ResourceNotFound
@@ -547,6 +566,8 @@ const explain = Match.type<ToolFailure>().pipe(
     NoAnswer: (failure) => failure.message,
     NotYourTask: (failure) => failure.message,
     UnknownTask: (failure) => `${failure.message}. task_current names this session's task.`,
+    NotRelated: (failure) => `${failure.message}. task_children lists your workers.`,
+    HeldForUser: (failure) => `${failure.message}. Ask Aron, or wait.`,
     OwnDecision: (failure) => `${failure.message}, in the session that raised it.`,
     NotAddressee: (failure) =>
       `${failure.message}: a worker's decision is answered by the orchestrator it was raised to, and the user's by the coordinator.`,
@@ -591,6 +612,10 @@ const handlers = (env: Env) => {
     use: (delegation: Delegation.Interface, session: SessionId) => Effect.Effect<A, E>,
   ) => Effect.flatMap(caller, (session) => run(Effect.flatMap(Delegation.Service, (service) => use(service, session))))
 
+  const messages = <A, E extends ToolFailure>(
+    use: (messages: Messages.Interface, session: SessionId) => Effect.Effect<A, E>,
+  ) => Effect.flatMap(caller, (session) => run(Effect.flatMap(Messages.Service, (service) => use(service, session))))
+
   const reports = <A, E extends ToolFailure>(use: (reports: Reports.Interface, session: SessionId) => Effect.Effect<A, E>) =>
     Effect.flatMap(caller, (session) => run(Effect.flatMap(Reports.Service, (service) => use(service, session))))
 
@@ -612,6 +637,7 @@ const handlers = (env: Env) => {
       task_delegate: ({ title, brief, links }) =>
         delegation((service, session) => service.delegate(session, title, brief, links ?? [])),
       task_children: ({ task }) => delegation((service, session) => service.workers(session, Option.fromUndefinedOr(task))),
+      task_message: ({ task, text }) => messages((service, session) => service.send(session, task, text)),
       task_report: ({ state, note, result }) => reports((service, session) => service.report(session, state, note, result ?? null)),
       subagent_declare: ({ session: subagent, kind }) =>
         tasks((service, session) => service.declareSubagent(session, subagent, kind)),

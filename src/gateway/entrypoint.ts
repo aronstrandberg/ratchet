@@ -102,6 +102,17 @@ export class Gateway extends WorkerEntrypoint<Env> {
     )
   }
 
+  /** When the user last prompted a session, in milliseconds since the epoch, or null if never. */
+  async lastPrompt(session: typeof SessionId.Encoded): Promise<number | null> {
+    return this.#run(
+      Effect.gen(function* () {
+        const opencode = yield* OpenCode.Service
+
+        return yield* opencode.lastPrompt(yield* Schema.decodeEffect(SessionId)(session))
+      }),
+    )
+  }
+
   /** Forks a session, names the fork and prompts it. Returns the fork's session ID. */
   async forkSession(session: typeof SessionId.Encoded, title: string, prompt: string): Promise<string> {
     return this.#run(
