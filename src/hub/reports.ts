@@ -1,8 +1,8 @@
-import { Clock, Context, Effect, Layer, Schema } from "effect"
+import { Clock, Context, Duration, Effect, Layer, Schema } from "effect"
 import type { SessionId, TaskId } from "../protocol/ids.ts"
 import * as Cells from "./cells.ts"
-import type * as Index from "./index-store.ts"
-import { Report, type ReportState, TaskEvent, isUnborn } from "./task.ts"
+import * as Index from "./index-store.ts"
+import { type LiveTask, Report, type ReportState, TaskEvent, isUnborn } from "./task.ts"
 import * as Tasks from "./tasks.ts"
 import * as Wakes from "./wakes.ts"
 
@@ -45,6 +45,18 @@ const said: Record<ReportState, string> = {
   abandoned: "gave up",
 }
 
+/** How long a worker's task may be idle, while it last said it works, before the task above hears it went quiet. */
+export const quietFor: Duration.Input = "10 minutes"
+
+/**
+ * Whether a quiet task counts as a worker that stopped: it takes part in orchestration (it has a brief or has
+ * reported), its last report leaves the next step to it, and the task above has not heard of this quiet spell.
+ */
+const stalled = (task: LiveTask) =>
+  task.stallTold === null &&
+  (task.brief !== null || task.report !== null) &&
+  (task.report === null || task.report.state === "working")
+
 /** One line of a wake-up holds no line break, so the parts of a result become one line. */
 const oneLine = (text: string) => text.replaceAll(/\s*\n\s*/g, " / ").trim()
 
@@ -56,6 +68,11 @@ export interface Interface {
     note: string,
     result: string | null,
   ) => Effect.Effect<Reported, Tasks.NoTask | Failure>
+  /**
+   * Tells the task above each worker whose task has been idle for `quiet` while it last said it works, once each
+   * time it goes quiet. Answers how many it told.
+   */
+  readonly checkQuiet: (quiet: Duration.Input) => Effect.Effect<number, Failure>
 }
 
 /** The reports of tasks to the tasks above them. */
@@ -65,6 +82,40 @@ export const make = Effect.gen(function* () {
   const cells = yield* Cells.Service
   const tasks = yield* Tasks.Service
   const wakes = yield* Wakes.Service
+  const index = yield* Index.Service
+
+  /** Sends one line about a worker's task to every session of the task above, in a resource's shape. */
+  const tellAbove = Effect.fnUntraced(function* (
+    task: TaskId,
+    child: LiveTask,
+    line: string,
+    result: string | null,
+    resume: boolean,
+    id: string,
+    at: number,
+  ) {
+    const parent = child.parent
+
+    if (parent === null) return false
+
+    const above = yield* cells.task(parent)
+
+    if (isUnborn(above)) return false
+
+    const text = [
+      `Ratchet: worker task "${child.title}" (${task}, session ${child.sessions.join(", ")}) changed.`,
+      `- ${line}`,
+      ...(result === null ? [] : [`- Result: ${oneLine(result)}`]),
+      `It belongs to your task "${above.title}".`,
+      "This is an automatic notification, not a message from Aron. task_children and task_brief say more.",
+    ].join("\n")
+
+    for (const reader of above.sessions) {
+      yield* wakes.send(parent, { id: `${id}:${reader}`, session: reader, text, resume, gather: true, at })
+    }
+
+    return true
+  })
 
   const report = Effect.fn("Reports.report")(function* (
     session: SessionId,
@@ -79,39 +130,39 @@ export const make = Effect.gen(function* () {
     if (isUnborn(after) || after.report === null) return yield* Effect.die(new Error(`task ${task} took no report`))
 
     const kept = after.report
-    const parent: TaskId | null = after.parent
     const level = levelOf(state)
 
-    if (parent === null) return { task, report: kept, heard: false }
+    if (after.parent === null) return { task, report: kept, heard: false }
 
-    const above = yield* cells.task(parent)
+    if (level === null) return { task, report: kept, heard: true }
 
-    if (isUnborn(above) || level === null) return { task, report: kept, heard: !isUnborn(above) }
+    const heard = yield* tellAbove(task, after, `It ${said[state]}: ${oneLine(note)}`, result, level === "act", `report:${task}:${at}`, at)
 
-    // The text has the shape of a resource's wake-up, so a burst of reports from several workers is one message.
-    const text = [
-      `Ratchet: worker task "${after.title}" (${task}, session ${session}) changed.`,
-      `- It ${said[state]}: ${oneLine(note)}`,
-      ...(result === null ? [] : [`- Result: ${oneLine(result)}`]),
-      `It belongs to your task "${above.title}".`,
-      "This is an automatic notification, not a message from Aron. task_children and task_brief say more.",
-    ].join("\n")
-
-    for (const reader of above.sessions) {
-      yield* wakes.send(parent, {
-        id: `report:${task}:${at}:${reader}`,
-        session: reader,
-        text,
-        resume: level === "act",
-        gather: true,
-        at,
-      })
-    }
-
-    return { task, report: kept, heard: true }
+    return { task, report: kept, heard }
   })
 
-  return Service.of({ report })
+  const checkQuiet = Effect.fn("Reports.checkQuiet")(function* (quiet: Duration.Input) {
+    const now = yield* Clock.currentTimeMillis
+    let told = 0
+
+    for (const task of yield* index.quietChildren(now - Duration.toMillis(Duration.fromInputUnsafe(quiet)))) {
+      const child = yield* cells.task(task)
+
+      if (isUnborn(child) || !stalled(child)) continue
+
+      const marked = yield* cells.sendTask(task, TaskEvent.StallTold({ at: now }))
+
+      if (isUnborn(marked)) continue
+
+      const line = `It has been quiet for over ${Duration.format(Duration.fromInputUnsafe(quiet))} without saying it waits, is blocked or is done.`
+
+      if (yield* tellAbove(task, marked, line, null, true, `quiet:${task}:${now}`, now)) told++
+    }
+
+    return told
+  })
+
+  return Service.of({ report, checkQuiet })
 })
 
 /** The reports, still in need of the cells, the tasks and the messages to sessions. */

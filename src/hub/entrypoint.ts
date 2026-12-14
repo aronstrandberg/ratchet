@@ -7,6 +7,7 @@ import { ResourceFacts, ResourceRef } from "../protocol/resource.ts"
 import { Binding, SessionFact } from "../protocol/session.ts"
 import { type Services, runtime } from "./cluster.ts"
 import * as Decisions from "./decisions.ts"
+import * as Reports from "./reports.ts"
 import * as Index from "./index-store.ts"
 import * as Resources from "./resources.ts"
 import * as Tasks from "./tasks.ts"
@@ -57,7 +58,13 @@ export class Hub extends WorkerEntrypoint<Env> {
 
   /** Tries again to deliver every wake-up that has not reached its session. */
   async deliverWakes(): Promise<number> {
-    return this.#run(Effect.flatMap(Wakes.Service, (wakes) => wakes.deliverPending))
+    // Telling the orchestrators about quiet workers queues messages, which go out with the rest.
+    return this.#run(
+      Effect.andThen(
+        Effect.flatMap(Reports.Service, (reports) => reports.checkQuiet(Reports.quietFor)),
+        Effect.flatMap(Wakes.Service, (wakes) => wakes.deliverPending),
+      ),
+    )
   }
 
   /** The resources worth reading again: someone follows them and they have not ended. */

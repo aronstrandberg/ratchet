@@ -32,8 +32,8 @@ export interface Database {
   readonly exec: (statement: string) => Promise<void>
   /** Runs one statement with its values in the order of its `?1`, `?2` placeholders. */
   readonly run: (statement: string, values: ReadonlyArray<Value>) => Promise<void>
-  /** The rows of a query, each a record of its selected columns. */
-  readonly all: (query: string) => Promise<ReadonlyArray<Readonly<Record<string, Value>>>>
+  /** The rows of a query, each a record of its selected columns, with its values in the order of its placeholders. */
+  readonly all: (query: string, values?: ReadonlyArray<Value>) => Promise<ReadonlyArray<Readonly<Record<string, Value>>>>
 }
 
 /** What a task row holds beside its own columns, stored as JSON. */
@@ -215,6 +215,8 @@ export interface Interface {
   readonly resources: (which: "all" | "watched") => Effect.Effect<ReadonlyArray<ResourceRow>, IndexError>
   /** The tasks that hold wake-ups no session has received. */
   readonly tasksWithUndelivered: Effect.Effect<ReadonlyArray<TaskId>, IndexError>
+  /** The tasks below another that are idle and have not changed after `before`, in milliseconds since the epoch. */
+  readonly quietChildren: (before: number) => Effect.Effect<ReadonlyArray<TaskId>, IndexError>
   /** Writes a decision's row. A decision that was never raised has no row. */
   readonly putDecision: (id: DecisionId, state: DecisionState) => Effect.Effect<void, IndexError>
   readonly inbox: Effect.Effect<Inbox, IndexError>
@@ -466,6 +468,19 @@ export const make = (database: Database): Effect.Effect<Interface> =>
       )
     })
 
+    const quietChildren = (before: number) =>
+      run("quiet children", () =>
+        database.all("SELECT id FROM task WHERE parent IS NOT NULL AND state = 'Idle' AND updated_at <= ?1", [before]),
+      ).pipe(
+        Effect.flatMap((rows) =>
+          Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: TaskId })))(rows).pipe(
+            Effect.mapError(failed("quiet children")),
+          ),
+        ),
+        Effect.map((rows) => rows.map((row) => row.id)),
+        Effect.withSpan("Index.quietChildren"),
+      )
+
     const tasksWithUndelivered = run("undelivered", () =>
       database.all("SELECT id FROM task WHERE json_extract(detail, '$.undelivered') > 0"),
     ).pipe(
@@ -560,6 +575,7 @@ export const make = (database: Database): Effect.Effect<Interface> =>
       tree,
       resources,
       tasksWithUndelivered,
+      quietChildren,
     })
   })
 
@@ -577,5 +593,11 @@ export const d1 = (db: D1Database): Database => ({
       .bind(...values)
       .run()
   },
-  all: async (query) => (await db.prepare(query).all<Readonly<Record<string, Value>>>()).results,
+  all: async (query, values = []) =>
+    (
+      await db
+        .prepare(query)
+        .bind(...values)
+        .all<Readonly<Record<string, Value>>>()
+    ).results,
 })

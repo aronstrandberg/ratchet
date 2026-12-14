@@ -40,7 +40,7 @@ const sqlite = (): Index.Database => {
     run: async (statement, values) => {
       db.query(statement).run(...values)
     },
-    all: async (query) => db.query<Row, []>(query).all(),
+    all: async (query, values = []) => db.query<Row, Array<string | number | null>>(query).all(...values),
   }
 }
 
