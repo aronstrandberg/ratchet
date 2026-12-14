@@ -40,6 +40,27 @@ const OpenDecision = Schema.Struct({
   waits: Schema.Boolean,
 })
 
+/** A pointer from a brief to its context: a pull request, an issue, a report or a file, and why it matters. */
+export const BriefLink = Schema.Struct({
+  target: Schema.String.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(500))),
+  why: Schema.String.pipe(Schema.check(Schema.isMaxLength(300))),
+})
+
+export type BriefLink = typeof BriefLink.Type
+
+/**
+ * What a task is for, written for the session that does it: the background and the goal, as prose, with links to
+ * its context. A child task's sessions read every brief from the root task down to their own.
+ */
+export const Brief = Schema.Struct({
+  text: Schema.String.pipe(Schema.check(Schema.isMaxLength(16_000))),
+  links: Schema.Array(BriefLink).pipe(Schema.check(Schema.isMaxLength(40))),
+  /** Counts from 1, and rises with each change, so a session can tell it has read the latest. */
+  version: Schema.Number,
+})
+
+export type Brief = typeof Brief.Type
+
 /** A resource a task follows, as the task holds it. */
 export type Attachment = typeof Attachment.Type
 
@@ -55,6 +76,7 @@ const details = {
   /** Messages for the task's sessions that have not reached them yet. */
   outbox: Schema.Array(Wake),
   decisions: Schema.Array(OpenDecision).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  brief: Schema.NullOr(Brief).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 }
 
 type Details = Schema.Struct.Type<typeof details>
@@ -135,6 +157,8 @@ export const TaskEvent = Event({
    * there is none: queued here, in the same step, so a decision never leaves the task without it.
    */
   DecisionClosed: { id: DecisionId, wake: Schema.NullOr(Wake) },
+  /** A session wrote the task's brief anew. The version follows from the brief before. */
+  BriefSet: { text: Brief.fields.text, links: Brief.fields.links, session: SessionId },
 })
 
 const open = [TaskState.NeedsMe, TaskState.Working, TaskState.Watching, TaskState.Idle] as const
@@ -149,6 +173,7 @@ const detailsOf = (state: Details): Details => ({
   attachments: state.attachments,
   outbox: state.outbox,
   decisions: state.decisions,
+  brief: state.brief,
 })
 
 const settle = (details: Details) => {
@@ -188,6 +213,7 @@ export const taskMachine = Machine.make({
       attachments: [],
       outbox: [],
       decisions: [],
+      brief: null,
     }),
   )
   .on(open, TaskEvent.Observed, ({ state, event }) => {
@@ -323,6 +349,13 @@ export const taskMachine = Machine.make({
       outbox: event.wake === null ? state.outbox : [...without(state.outbox, (w) => w.id === event.wake?.id), event.wake],
     })
   })
+
+  .on(open, TaskEvent.BriefSet, ({ state, event }) =>
+    settle({
+      ...detailsOf(state),
+      brief: { text: event.text, links: event.links, version: (state.brief?.version ?? 0) + 1 },
+    }),
+  )
 
 /** A task as a cell: one per task ID. */
 export const TaskEntity = toEntity(taskMachine, { type: "Task" })

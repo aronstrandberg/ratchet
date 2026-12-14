@@ -11,6 +11,7 @@ import { CommitRunsEntity, commitRunsMachine } from "./commit-runs.ts"
 import { AlertFeedEntity, alertFeedMachine } from "./alert-feed.ts"
 import { CoordinatorEntity, coordinatorMachine } from "./coordinator.ts"
 import { DecisionEntity, decisionMachine } from "./decision.ts"
+import * as Briefs from "./briefs.ts"
 import * as Decisions from "./decisions.ts"
 import { IncidentEntity, incidentMachine } from "./incident.ts"
 import * as Index from "./index-store.ts"
@@ -126,7 +127,7 @@ export const layer = (
   wake: WakePolicy.WakePolicy = WakePolicy.WakePolicy.cases.Everybody.make({}),
   gathering: Wakes.Config = { quiet: 0, most: 0 },
 ) =>
-  Layer.mergeAll(Resources.layerWithoutDependencies, Decisions.layerWithoutDependencies).pipe(
+  Layer.mergeAll(Resources.layerWithoutDependencies, Decisions.layerWithoutDependencies, Briefs.layerWithoutDependencies).pipe(
     Layer.provideMerge(Layer.mergeAll(Tasks.layerWithoutDependencies, Wakes.layerWithoutDependencies(gathering))),
     Layer.provideMerge(Cells.layerWithoutDependencies),
     Layer.provideMerge(Layer.mergeAll(Index.layer(sqlite()), outside, Layer.succeed(WakePolicy.Service, wake))),
