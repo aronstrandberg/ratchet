@@ -1,5 +1,5 @@
 import type { Card } from "../protocol/card.ts"
-import { Answer, DecisionKind, type DecisionSpec, Ending } from "../protocol/decision.ts"
+import { Answer, type AnsweredIn, DecisionKind, type DecisionSpec, Ending } from "../protocol/decision.ts"
 
 type DecisionCard = typeof Card.cases.Decision.Type
 
@@ -19,7 +19,14 @@ const givenText = (answer: Answer) =>
   })
 
 /** The message that brings my answer to the session that asked. */
-export const answerText = (card: DecisionCard, answer: Answer, note: string): string => {
+/** Who gave an answer, by where it was given. */
+const answererIn = (where: AnsweredIn) => (where === "orchestrator" ? "your orchestrator" : "the user")
+
+const capitalised = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`
+
+export const answerText = (card: DecisionCard, answer: Answer, note: string, where: AnsweredIn): string => {
+  const who = answererIn(where)
+
   const next = DecisionKind.match(card.spec.kind, {
     Reversible: ({ undo }) =>
       `You acted on "${card.spec.recommended}" meanwhile. Undo that as you said (${undo}), then act on this answer.`,
@@ -27,8 +34,8 @@ export const answerText = (card: DecisionCard, answer: Answer, note: string): st
   })
 
   return [
-    `Ratchet: the user answered your decision "${card.spec.question}" (${card.id}).`,
-    `- The user ${givenText(answer)}.`,
+    `Ratchet: ${who} answered your decision "${card.spec.question}" (${card.id}).`,
+    `- ${capitalised(who)} ${givenText(answer)}.`,
     ...(note === "" ? [] : [`- Their note: ${note}`]),
     next,
     `It belongs to your task "${card.taskTitle}".`,
@@ -45,7 +52,7 @@ export const cardText = (card: DecisionCard): string => {
   if (card.ending !== null) {
     const how = Ending.match(card.ending, {
       Answered: ({ answer, note, in: where }) =>
-        `The user ${givenText(answer)}, in the ${where}${note === "" ? "" : `. Note: ${note}`}.`,
+        `${capitalised(answererIn(where))} ${givenText(answer)}, in the ${where === "orchestrator" ? "orchestrator's session" : where}${note === "" ? "" : `. Note: ${note}`}.`,
       Superseded: ({ by }) => `It was replaced by ${by}.`,
       Withdrawn: ({ reason }) => `The session withdrew it: ${reason}`,
     })

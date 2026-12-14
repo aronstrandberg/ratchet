@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Event, Machine, State } from "effect-machine"
 import { toEntity } from "effect-machine/cluster"
 import { DecisionSpec, Ending } from "../protocol/decision.ts"
@@ -11,12 +11,21 @@ const raised = {
   session: SessionId,
   /** When it was raised, in milliseconds since the epoch. */
   raisedAt: Schema.Number,
+  /**
+   * The task whose sessions answer it: an orchestrator's, for a decision a worker raised. Null for the user, who
+   * answers in the inbox, the coordinator's session or the asking session.
+   */
+  addressee: Schema.NullOr(TaskId).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 }
 
 /**
- * What the hub holds about a decision. It is never edited: a session that wants to ask something else
- * raises a new decision that supersedes this one.
+ * What the hub holds about a decision. Its question and options are never edited: a session that wants to ask
+ * something else raises a new decision that supersedes this one. An orchestrator that hands it up adds its note
+ * to the brief.
  */
+/** How long an orchestrator's note on an escalated decision may be. The brief keeps room for it. */
+export const escalationNoteLength = 1_500
+
 export const DecisionState = State({
   Unraised: {},
   Open: raised,
@@ -28,7 +37,15 @@ export type DecisionState = typeof DecisionState.Type
 
 /** What can happen to a decision. */
 export const DecisionEvent = Event({
-  Raised: { spec: DecisionSpec, task: TaskId, session: SessionId, at: Schema.Number },
+  Raised: {
+    spec: DecisionSpec,
+    task: TaskId,
+    session: SessionId,
+    at: Schema.Number,
+    addressee: Schema.NullOr(TaskId).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  },
+  /** The task that answered for it handed it up: to the task above it, or to the user when `to` is null. */
+  Escalated: { to: Schema.NullOr(TaskId), from: TaskId, note: Schema.String },
   Closed: { ending: Ending, at: Schema.Number },
 })
 
@@ -39,8 +56,25 @@ export const decisionMachine = Machine.make({
   initial: DecisionState.Unraised,
 })
   .on(DecisionState.Unraised, DecisionEvent.Raised, ({ event }) =>
-    DecisionState.Open({ spec: event.spec, task: event.task, session: event.session, raisedAt: event.at }),
+    DecisionState.Open({
+      spec: event.spec,
+      task: event.task,
+      session: event.session,
+      raisedAt: event.at,
+      addressee: event.addressee,
+    }),
   )
+  .on(DecisionState.Open, DecisionEvent.Escalated, ({ state, event }) => {
+    const note = event.note.slice(0, escalationNoteLength)
+    const added = `\n\n**From the orchestrator (${event.from}):** ${note}`
+    const room = 4000 - added.length
+
+    return DecisionState.Open({
+      ...state,
+      addressee: event.to,
+      spec: { ...state.spec, brief: `${state.spec.brief.slice(0, room)}${added}` },
+    })
+  })
   .on(DecisionState.Open, DecisionEvent.Closed, ({ state, event }) =>
     DecisionState.Closed({ ...state, ending: event.ending, closedAt: event.at }),
   )

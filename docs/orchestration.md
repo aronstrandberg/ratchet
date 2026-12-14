@@ -19,6 +19,18 @@ the task above. `task_brief_set` writes the brief of the session's task or of a
 child task, and raises its version; the task's other sessions are told without a
 turn. Standing instructions go in the orchestrator's own brief, not in a prompt.
 
+## Decisions up the tree
+
+A decision raised on a worker's task, one with a brief or a report and a task
+above it, goes to the orchestrator instead of the user: its sessions get the
+decision's card with a turn, and it stays out of the inbox and does not put the
+worker's task in `NeedsMe`. The orchestrator answers with `decision_answer`,
+which wakes the worker with the answer, or hands it up with `decision_escalate`
+and a note of what it knows, added to the brief. It goes to the task above the
+orchestrator when that one orchestrates too, otherwise to the user, whose
+coordinator hears of it and whose inbox lists it; the worker's task then waits
+on the user.
+
 ## Still to build
 
 1. Reports from worker to orchestrator: `task_report` with `working`, `waiting`,

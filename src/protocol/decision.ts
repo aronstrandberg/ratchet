@@ -62,7 +62,8 @@ export type Answer = typeof Answer.Type
  * Where an answer was given: through the inbox's routes, in the coordinator's session, or in the window of the
  * session that asked, as that session reports it.
  */
-export const AnsweredIn = Schema.Literals(["inbox", "coordinator", "session"])
+/** Where an answer was given: the inbox, the coordinator's session, the asking session, or the orchestrator's session. */
+export const AnsweredIn = Schema.Literals(["inbox", "coordinator", "session", "orchestrator"])
 
 export type AnsweredIn = typeof AnsweredIn.Type
 

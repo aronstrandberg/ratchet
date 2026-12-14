@@ -8,7 +8,7 @@ import { seatedSession } from "./coordinator.ts"
 import { answerText, cardText, meanwhileOf } from "./decision-text.ts"
 import { DecisionEvent, type DecisionState, isOpen, isUnraised } from "./decision.ts"
 import * as Index from "./index-store.ts"
-import { TaskEvent, isUnborn } from "./task.ts"
+import { type LiveTask, TaskEvent, isUnborn } from "./task.ts"
 import * as Tasks from "./tasks.ts"
 import * as Wakes from "./wakes.ts"
 
@@ -69,6 +69,20 @@ export class NotCoordinator extends Schema.TaggedError<NotCoordinator>()("NotCoo
 export class OwnDecision extends Schema.TaggedError<OwnDecision>()("OwnDecision", { id: DecisionId }) {
   override get message(): string {
     return `decision ${this.id} was raised by this session, so the user answers it`
+  }
+}
+
+/** A session answered or handed up a decision that its tasks are not the ones to answer. */
+export class NotAddressee extends Schema.TaggedError<NotAddressee>()("NotAddressee", { id: DecisionId }) {
+  override get message(): string {
+    return `decision ${this.id} is not for this session's tasks to answer`
+  }
+}
+
+/** A session handed up a decision that already goes to the user. */
+export class ForTheUser extends Schema.TaggedError<ForTheUser>()("ForTheUser", { id: DecisionId }) {
+  override get message(): string {
+    return `decision ${this.id} is the user's to answer already`
   }
 }
 
@@ -139,13 +153,28 @@ export interface Interface {
     note: string,
     from: AnsweredIn,
   ) => Effect.Effect<void, UnknownDecision | DecisionClosed | UnknownOption | Failure>
-  /** Answers as {@link Interface.answer} does, for a session that has to be the coordinator. */
-  readonly answerAsCoordinator: (
+  /**
+   * Answers from a session: the orchestrator's, for a decision a worker raised, or the coordinator's for the
+   * user. The session that asked is woken with the answer.
+   */
+  readonly answerFrom: (
     session: SessionId,
     id: DecisionId,
     answer: Answer,
     note: string,
-  ) => Effect.Effect<void, NotCoordinator | OwnDecision | UnknownDecision | DecisionClosed | UnknownOption | Failure>
+  ) => Effect.Effect<
+    void,
+    NotCoordinator | NotAddressee | OwnDecision | UnknownDecision | DecisionClosed | UnknownOption | Tasks.NoTask | Failure
+  >
+  /**
+   * Hands a worker's decision up from the orchestrator that it was raised to: to the task above it when that one
+   * orchestrates too, otherwise to the user. The note is what the orchestrator knows, added to the brief.
+   */
+  readonly escalate: (
+    session: SessionId,
+    id: DecisionId,
+    note: string,
+  ) => Effect.Effect<void, NotAddressee | ForTheUser | UnknownDecision | DecisionClosed | Tasks.NoTask | Failure>
   /**
    * Closes an open decision of one of the session's tasks: answered in the session's own window when an
    * option is given, withdrawn otherwise.
@@ -246,6 +275,33 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("Decisions.tellCoordinator"),
     )
 
+  /**
+   * The task that answers a decision raised on this task: the task above, when this one works for an orchestrator
+   * (it has a brief or has reported), otherwise null for the user.
+   */
+  const addresseeOf = (task: LiveTask): TaskId | null =>
+    task.parent !== null && (task.brief !== null || task.report !== null) ? task.parent : null
+
+  /** Asks the orchestrator's sessions for an answer, with a turn: the worker may wait on it. */
+  const tellAddressee = Effect.fn("Decisions.tellAddressee")(function* (
+    card: typeof Card.cases.Decision.Type,
+    addressee: TaskId,
+    at: number,
+  ) {
+    const above = yield* cells.task(addressee)
+
+    if (isUnborn(above)) return
+
+    const text = [
+      cardText(card),
+      "A worker of your task asks you. Answer with decision_answer, or hand it up with decision_escalate and a note on what you know when it is not yours to decide.",
+    ].join("\n\n")
+
+    for (const reader of above.sessions) {
+      yield* wakes.send(addressee, { id: `${card.id}:to:${addressee}:${reader}`, session: reader, text, card, at })
+    }
+  })
+
   /** The message that brings an answer to the session that asked, or null when it needs none. */
   const answerWake = (card: typeof Card.cases.Decision.Type, closed: Closed): Wake | null => {
     const ending = closed.ending
@@ -257,7 +313,7 @@ export const make = Effect.gen(function* () {
     return {
       id: `${card.id}:answer`,
       session: closed.session,
-      text: answerText(card, ending.answer, ending.note),
+      text: answerText(card, ending.answer, ending.note, ending.in),
       // The time the decision closed, so the message is the same however often this runs.
       queuedAt: closed.closedAt,
       card: null,
@@ -276,7 +332,9 @@ export const make = Effect.gen(function* () {
     const card = yield* cardOf(id, closed)
     yield* cells.sendTask(closed.task, TaskEvent.DecisionClosed({ id, wake: answerWake(card, closed) }))
     yield* wakes.deliver(closed.task)
-    yield* tellCoordinator(card, closed.closedAt)
+
+    // The user hears of a close only of a decision that reached them.
+    if (closed.addressee === null) yield* tellCoordinator(card, closed.closedAt)
   })
 
   /** An open decision, or why it cannot be acted on. A closed one whose close did not finish is finished. */
@@ -334,6 +392,8 @@ export const make = Effect.gen(function* () {
 
     if (problem !== null) return yield* new InvalidDecision({ problem })
     const task = yield* tasks.taskOf(session)
+    const asking = yield* cells.task(task)
+    const addressee = isUnborn(asking) ? null : addresseeOf(asking)
 
     if (Option.isSome(supersedes)) {
       const old = yield* ofSession(session, supersedes.value)
@@ -343,7 +403,7 @@ export const make = Effect.gen(function* () {
 
     const id = yield* decisionIdOf(session, task, spec, supersedes)
     const at = yield* Clock.currentTimeMillis
-    const state = yield* cells.sendDecision(id, DecisionEvent.Raised({ spec, task, session, at }))
+    const state = yield* cells.sendDecision(id, DecisionEvent.Raised({ spec, task, session, at, addressee }))
 
     if (isUnraised(state)) return yield* new UnknownDecision({ id })
 
@@ -354,7 +414,8 @@ export const make = Effect.gen(function* () {
     }
 
     // A raise sent again after a failure finds the same decision, and each step below changes nothing twice.
-    yield* cells.sendTask(task, TaskEvent.DecisionOpened({ id, question: spec.question, waits: DecisionKind.guards.Waits(spec.kind) }))
+    const waits = DecisionKind.guards.Waits(spec.kind)
+    yield* cells.sendTask(task, TaskEvent.DecisionOpened({ id, question: spec.question, waits, forParent: state.addressee !== null }))
 
     // The new decision exists before the old one names it.
     if (Option.isSome(supersedes)) {
@@ -363,7 +424,10 @@ export const make = Effect.gen(function* () {
       )
     }
 
-    yield* tellCoordinator(yield* cardOf(id, state), state.raisedAt)
+    const card = yield* cardOf(id, state)
+
+    if (state.addressee === null) yield* tellCoordinator(card, state.raisedAt)
+    else yield* tellAddressee(card, state.addressee, state.raisedAt)
 
     return { decision: id, task, meanwhile: meanwhileOf(spec), wakes: wakes.admits(session) }
   })
@@ -374,18 +438,57 @@ export const make = Effect.gen(function* () {
     yield* end(id, Ending.cases.Answered.make({ answer: given, note, in: from }))
   })
 
-  const answerAsCoordinator = Effect.fn("Decisions.answerAsCoordinator")(function* (
+  const answerFrom = Effect.fn("Decisions.answerFrom")(function* (
     session: SessionId,
     id: DecisionId,
     given: Answer,
     note: string,
   ) {
-    if (seatedSession(yield* cells.coordinator) !== session) return yield* new NotCoordinator({ session })
     const decision = yield* openDecision(id)
+
+    if (decision.addressee !== null) {
+      if (!(yield* tasks.tasksOf(session)).includes(decision.addressee)) return yield* new NotAddressee({ id })
+
+      return yield* answer(id, given, note, "orchestrator")
+    }
+
+    if (seatedSession(yield* cells.coordinator) !== session) return yield* new NotCoordinator({ session })
 
     if (decision.session === session) return yield* new OwnDecision({ id })
 
     yield* answer(id, given, note, "coordinator")
+  })
+
+  const escalate = Effect.fn("Decisions.escalate")(function* (session: SessionId, id: DecisionId, note: string) {
+    const decision = yield* openDecision(id)
+    const from = decision.addressee
+
+    if (from === null) return yield* new ForTheUser({ id })
+
+    if (!(yield* tasks.tasksOf(session)).includes(from)) return yield* new NotAddressee({ id })
+
+    const above = yield* cells.task(from)
+    const to = isUnborn(above) ? null : addresseeOf(above)
+    const state = yield* cells.sendDecision(id, DecisionEvent.Escalated({ to, from, note }))
+
+    if (!isOpen(state)) return yield* openDecision(id).pipe(Effect.asVoid)
+
+    const card = yield* cardOf(id, state)
+    const at = yield* Clock.currentTimeMillis
+
+    if (to !== null) return yield* tellAddressee(card, to, at)
+
+    // The user answers it now, so the asking task waits on the user when its session waits on the answer.
+    yield* cells.sendTask(
+      decision.task,
+      TaskEvent.DecisionOpened({
+        id,
+        question: state.spec.question,
+        waits: DecisionKind.guards.Waits(state.spec.kind),
+        forParent: false,
+      }),
+    )
+    yield* tellCoordinator(card, at)
   })
 
   const close = Effect.fn("Decisions.close")(function* (
@@ -426,7 +529,7 @@ export const make = Effect.gen(function* () {
     return yield* inbox
   })
 
-  return Service.of({ raise, answer, answerAsCoordinator, close, seat, inbox })
+  return Service.of({ raise, answer, answerFrom, escalate, close, seat, inbox })
 })
 
 /** The decisions, still in need of the cells, the tasks, the index and the messages to sessions. */
