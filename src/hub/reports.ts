@@ -4,6 +4,7 @@ import * as Cells from "./cells.ts"
 import * as Index from "./index-store.ts"
 import { type LiveTask, Report, type ReportState, TaskEvent, isUnborn } from "./task.ts"
 import * as Tasks from "./tasks.ts"
+import * as TreeTurns from "./tree-turns.ts"
 import * as Wakes from "./wakes.ts"
 
 /** What a report did: the task it is on, and how many of the orchestrator's sessions it reached. */
@@ -83,6 +84,7 @@ export const make = Effect.gen(function* () {
   const tasks = yield* Tasks.Service
   const wakes = yield* Wakes.Service
   const index = yield* Index.Service
+  const guard = yield* TreeTurns.Service
 
   /** Sends one line about a worker's task to every session of the task above, in a resource's shape. */
   const tellAbove = Effect.fnUntraced(function* (
@@ -101,6 +103,8 @@ export const make = Effect.gen(function* () {
     const above = yield* cells.task(parent)
 
     if (isUnborn(above)) return false
+    // Past the guard on turns between tasks, the orchestrator reads it with its next turn.
+    const turn = resume && (yield* guard.claim(parent, at))
 
     const text = [
       `Ratchet: worker task "${child.title}" (${task}, session ${child.sessions.join(", ")}) changed.`,
@@ -111,7 +115,7 @@ export const make = Effect.gen(function* () {
     ].join("\n")
 
     for (const reader of above.sessions) {
-      yield* wakes.send(parent, { id: `${id}:${reader}`, session: reader, text, resume, gather: true, at })
+      yield* wakes.send(parent, { id: `${id}:${reader}`, session: reader, text, resume: turn, gather: true, at })
     }
 
     return true

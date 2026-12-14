@@ -32,6 +32,11 @@ export const layer = (
         try: () => gateway.startSession(from, id, title, prompt),
         catch: (cause) => new SessionControl.SessionControlFailed({ operation: "start", session: id, cause }),
       }),
+    lastPrompt: (session) =>
+      Effect.tryPromise({
+        try: () => gateway.lastPrompt(session),
+        catch: (cause) => new SessionControl.SessionControlFailed({ operation: "read prompts", session, cause }),
+      }),
     wake: (wake) =>
       Effect.tryPromise({
         try: () => gateway.wake(wake),

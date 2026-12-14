@@ -93,7 +93,7 @@ const firstPrompt = (title: string, task: TaskId, above: string) =>
   [
     `You are a worker of the task "${above}". Your task is "${title}" (${task}).`,
     "Read your brief, with the briefs above it and the links to its context, with Ratchet's task_brief before you do anything else, and do the work it describes.",
-    "Tell your orchestrator where you stand with task_report when that changes: needs-parent when you need direction, done or abandoned with a result when you finish. Ask for a choice with decision_raise: your orchestrator answers it. Register the pull requests you open as usual.",
+    "Tell your orchestrator where you stand with task_report when that changes: needs-parent when you need direction, done or abandoned with a result when you finish. Ask for a choice with decision_raise: your orchestrator answers it. Your orchestrator may message you; answer it with task_message. Register the pull requests you open as usual.",
   ].join("\n\n")
 
 export const make = Effect.gen(function* () {

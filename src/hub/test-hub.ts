@@ -13,6 +13,8 @@ import { CoordinatorEntity, coordinatorMachine } from "./coordinator.ts"
 import { DecisionEntity, decisionMachine } from "./decision.ts"
 import * as Briefs from "./briefs.ts"
 import * as Delegation from "./delegation.ts"
+import * as Messages from "./messages.ts"
+import * as TreeTurns from "./tree-turns.ts"
 import * as Reports from "./reports.ts"
 import * as Decisions from "./decisions.ts"
 import { IncidentEntity, incidentMachine } from "./incident.ts"
@@ -63,6 +65,8 @@ export interface Outside {
   readonly wakes: Effect.Effect<ReadonlyArray<Wake>>
   /** The tasks written into sessions' metadata, in order. */
   readonly recorded: Effect.Effect<ReadonlyArray<{ readonly session: SessionId; readonly task: TaskId }>>
+  /** Records that the user prompted a session at the given time. */
+  readonly prompted: (session: SessionId, at: number) => Effect.Effect<void>
   /** The sessions the hub started, in order. */
   readonly started: Effect.Effect<ReadonlyArray<Started>>
 }
@@ -78,11 +82,13 @@ const outside = Layer.unwrap(
     const recorded = yield* Ref.make<ReadonlyArray<{ readonly session: SessionId; readonly task: TaskId }>>([])
     let forks = 0
     const started = yield* Ref.make<ReadonlyArray<Started>>([])
+    const prompts = yield* Ref.make<ReadonlyMap<SessionId, number>>(new Map())
 
     const control = SessionControl.Service.of({
       recordTask: (session, task) => Ref.update(recorded, (all) => [...all, { session, task }]),
       fork: () => Effect.sync(() => SessionId.make(`ses_fork${++forks}`)),
       start: (from, id, title, prompt) => Ref.update(started, (all) => [...all, { from, id, title, prompt }]),
+      lastPrompt: (session) => Effect.map(Ref.get(prompts), (all) => all.get(session) ?? null),
       wake: (wake) =>
         Effect.flatMap(Ref.get(refusing), (refuse) =>
           refuse
@@ -115,6 +121,7 @@ const outside = Layer.unwrap(
           wakes: Ref.get(wakes),
           recorded: Ref.get(recorded),
           started: Ref.get(started),
+          prompted: (session, at) => Ref.update(prompts, (all) => new Map(all).set(session, at)),
         }),
       ),
     )
@@ -149,9 +156,10 @@ export const layer = (
         Decisions.layerWithoutDependencies,
         Briefs.layerWithoutDependencies,
         Reports.layerWithoutDependencies,
+        Messages.layerWithoutDependencies,
       ),
     ),
-    Layer.provideMerge(Layer.mergeAll(Tasks.layerWithoutDependencies, Wakes.layerWithoutDependencies(gathering))),
+    Layer.provideMerge(Layer.mergeAll(Tasks.layerWithoutDependencies, TreeTurns.layerWithoutDependencies, Wakes.layerWithoutDependencies(gathering))),
     Layer.provideMerge(Cells.layerWithoutDependencies),
     Layer.provideMerge(Layer.mergeAll(Index.layer(sqlite()), outside, Layer.succeed(WakePolicy.Service, wake))),
     Layer.provideMerge(cells),

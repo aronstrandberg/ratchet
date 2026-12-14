@@ -82,6 +82,9 @@ export const Report = Schema.Struct({
 
 export type Report = typeof Report.Type
 
+/** How many of the latest turns from other tasks a task keeps, for the guard against loops between tasks. */
+export const treeTurnsKept = 20
+
 /** A resource a task follows, as the task holds it. */
 export type Attachment = typeof Attachment.Type
 
@@ -104,6 +107,8 @@ const details = {
    * task above hears it once for each time the task goes quiet.
    */
   stallTold: Schema.NullOr(Schema.Number).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  /** When messages and reports from other tasks last started a turn here, the latest `treeTurnsKept`. */
+  treeTurns: Schema.Array(Schema.Number).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 }
 
 type Details = Schema.Struct.Type<typeof details>
@@ -190,6 +195,8 @@ export const TaskEvent = Event({
   Reported: Report.fields,
   /** The task above was told that this task went quiet. */
   StallTold: { at: Schema.Number },
+  /** A message or report from another task started a turn in this task's sessions. */
+  TreeTurn: { at: Schema.Number },
 })
 
 const open = [TaskState.NeedsMe, TaskState.Working, TaskState.Watching, TaskState.Idle] as const
@@ -207,6 +214,7 @@ const detailsOf = (state: Details): Details => ({
   brief: state.brief,
   report: state.report,
   stallTold: state.stallTold,
+  treeTurns: state.treeTurns,
 })
 
 const settle = (details: Details) => {
@@ -249,6 +257,7 @@ export const taskMachine = Machine.make({
       brief: null,
       report: null,
       stallTold: null,
+      treeTurns: [],
     }),
   )
   .on(open, TaskEvent.Observed, ({ state, event }) => {
@@ -403,6 +412,12 @@ export const taskMachine = Machine.make({
   )
 
   .on(open, TaskEvent.StallTold, ({ state, event }) => settle({ ...detailsOf(state), stallTold: event.at }))
+  .on(open, TaskEvent.TreeTurn, ({ state, event }) =>
+    settle({
+      ...detailsOf(state),
+      treeTurns: [...state.treeTurns, event.at].slice(-treeTurnsKept),
+    }),
+  )
 
 /** A task as a cell: one per task ID. */
 export const TaskEntity = toEntity(taskMachine, { type: "Task" })

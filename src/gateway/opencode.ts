@@ -1,4 +1,4 @@
-import { Clock, Context, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Context, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { Sse } from "effect/encoding"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { causeText } from "../failure.ts"
@@ -87,6 +87,8 @@ export interface Interface {
    * Sending the same wake-up again adds nothing: OpenCode knows the message by its ID.
    */
   readonly wake: (wake: Wake) => Effect.Effect<void, OpenCodeUnavailable>
+  /** When the user last prompted a session, in milliseconds since the epoch, or null if never. */
+  readonly lastPrompt: (id: SessionId) => Effect.Effect<number | null, OpenCodeUnavailable>
   /** Whether a session is in a turn now. */
   readonly running: (id: SessionId) => Effect.Effect<boolean, OpenCodeUnavailable>
   /**
@@ -181,6 +183,8 @@ const SessionPage = Schema.Struct({
   data: Schema.Array(SessionInfo),
   cursor: Schema.optional(Schema.Struct({ next: Schema.optional(Schema.NullOr(Schema.String)) })),
 })
+
+const Prompts = Schema.Struct({ data: Schema.Array(Schema.Struct({ time: Schema.Struct({ created: Schema.Number }) })) })
 
 const Active = Schema.Struct({ data: Schema.Record(Schema.String, Schema.Unknown) })
 const Forms = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })) })
@@ -513,10 +517,23 @@ export const make = (config: Config): Effect.Effect<Interface, never, HttpClient
           Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ data: SessionInfo }))),
         )
 
-        // A session that existed already has had its first prompt.
-        if (created.data.time.created < (yield* Clock.currentTimeMillis) - 60_000) return
+        // A message from Ratchet, not a prompt, so it does not read as the user's. Its ID makes a retry add nothing.
+        const first = yield* messageId({
+          id: "first-prompt",
+          session: id,
+          text: prompt,
+          queuedAt: created.data.time.created,
+          card: null,
+          resume: true,
+          screen: false,
+          gather: false,
+        })
 
-        yield* HttpClientRequest.post(`/api/session/${id}/prompt`).pipe(HttpClientRequest.bodyJsonUnsafe({ text: prompt }), http.execute)
+        yield* HttpClientRequest.post(`/api/session/${id}/synthetic`).pipe(
+          HttpClientRequest.bodyJsonUnsafe({ id: first, text: prompt, description: "Ratchet: your brief", resume: true }),
+          anyStatus.execute,
+          Effect.flatMap(HttpClientResponse.filterStatus((status) => (status >= 200 && status < 300) || status === 409)),
+        )
       },
       Effect.mapError(failed("start")),
     )
@@ -544,6 +561,12 @@ export const make = (config: Config): Effect.Effect<Interface, never, HttpClient
       getJson(Active, "/api/session/active").pipe(
         Effect.map((active) => id in active.data),
         Effect.mapError(failed("read running sessions")),
+      )
+
+    const lastPrompt = (id: SessionId) =>
+      getJson(Prompts, `/api/session/${id}/message`, { type: "user", limit: "1", order: "desc" }).pipe(
+        Effect.map((page) => page.data[0]?.time.created ?? null),
+        Effect.mapError(failed("read prompts")),
       )
 
     const recent = (id: SessionId, count: number) =>
@@ -577,6 +600,7 @@ export const make = (config: Config): Effect.Effect<Interface, never, HttpClient
       recordTask,
       fork,
       start,
+      lastPrompt,
       wake,
       running,
       recent,

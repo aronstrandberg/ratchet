@@ -58,12 +58,21 @@ with `task_brief`, report with `task_report`, ask with `decision_raise`.
 `task_children` lists each worker with its state, last report, brief version,
 what it follows, its open decisions and when it last changed.
 
+## Messages
+
+`task_message({ task, text })` sends at most 1,000 characters to the task right
+above or right below the sender's, and reaches every session of it: a running
+one reads it in its turn, an idle one is woken. The worker's first prompt is a
+message from Ratchet, not a user prompt, so it does not count as Aron's.
+
+A message to a worker Aron prompted within the last hour is refused with
+`HeldForUser`, so the orchestrator knows he is steering it himself. Messages and
+reports that ask for a turn pass a guard on the receiving task: at most 5 such
+turns in 10 minutes, and 20 since Aron last prompted the task or any task above
+it. Past the guard they arrive without a turn, and the agent reads them with its
+next one.
+
 ## Still to build
 
 1. Notes without a turn when a worker waits on a question or a permission
    request, or its pull request merges or closes.
-2. Messages from orchestrator to worker: `task_message`, at most about 1 KB,
-   steering a running worker and waking an idle one. A parent and its children
-   only. At most 5 turns from messages and reports in 10 minutes, and 20 since
-   Aron's last prompt; past that they arrive as notes. Messages to a worker Aron
-   prompted in the last hour are held, and the orchestrator is told why.
