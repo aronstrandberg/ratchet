@@ -757,8 +757,10 @@ const handlers = (env: Env) => {
   )
 }
 
+// A long-lived server, so a session's client can hold a subscription open: when Ratchet restarts, the
+// subscription drops, and OpenCode reopens it and lists the tools again, which picks up a deploy's new tools.
 const layer = (env: Env) =>
-  McpServer.layerHttpRequestScoped({
+  McpServer.layerHttp({
     name: "ratchet",
     version: "0.1.0",
     instructions,
