@@ -24,7 +24,7 @@ import * as ResourceSource from "./resource-source.ts"
 import { boundTask } from "./session.ts"
 import type { Subscriber } from "./subscribers.ts"
 import { aboveText } from "./reports.ts"
-import { TaskEvent, type TaskState, isUnborn, worksForParent } from "./task.ts"
+import { TaskEvent, type TaskState, answersToParent, isUnborn } from "./task.ts"
 import * as Tasks from "./tasks.ts"
 import { type Attention, strongest } from "./attention.ts"
 import * as WakePolicy from "./wake-policy.ts"
@@ -525,10 +525,10 @@ export const make = Effect.gen(function* () {
    * merged or closed, its issue finished.
    */
   const noteAbove = Effect.fnUntraced(function* (task: TaskId, child: TaskState, label: string, outcome: Outcome, at: number) {
-    if (isUnborn(child) || child.parent === null || !worksForParent(child)) return
+    if (isUnborn(child) || child.parent === null) return
     const above = yield* cells.task(child.parent)
 
-    if (isUnborn(above)) return
+    if (isUnborn(above) || !answersToParent(child, above)) return
     const text = aboveText(task, child, above.title, `${label} ${outcome}.`, null)
 
     for (const reader of above.sessions) {

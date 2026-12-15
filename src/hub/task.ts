@@ -165,6 +165,7 @@ export const TaskEvent = Event({
     running: Schema.Boolean,
     subagents: Schema.Array(SessionId),
     questions: Schema.Array(Question),
+    toParent: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   },
   SessionStarted: { session: SessionId },
   SessionIdle: { session: SessionId },
@@ -173,7 +174,12 @@ export const TaskEvent = Event({
   SubagentStopped: { session: SessionId },
   /** The owning session says what a subagent is for. */
   SubagentDeclared: { session: SessionId, kind: SubagentKind },
-  QuestionAsked: { session: SessionId, question: Question },
+  /** `toParent` says the task answers to the task above, so the question goes there first. */
+  QuestionAsked: {
+    session: SessionId,
+    question: Question,
+    toParent: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  },
   QuestionAnswered: { id: Schema.String },
   Attached: { resource: ResourceKey, relation: Relation, session: SessionId },
   Detached: { resource: ResourceKey },
@@ -230,15 +236,19 @@ const detailsOf = (state: Details): Details => ({
   treeTurns: state.treeTurns,
 })
 
-/** Whether a task works for an orchestrator: it has a task above and a brief or a report. */
-export const worksForParent = (details: Details) =>
-  details.parent !== null && (details.brief !== null || details.report !== null)
+/**
+ * Whether a task answers to the task above it, so its questions and decisions go there before the user: it has a
+ * task above, and that task's sessions are others than its own. A session that started a new task below its old
+ * one answers to the user, as it did before.
+ */
+export const answersToParent = (child: Details, parent: Details | null) =>
+  child.parent !== null && parent !== null && !child.sessions.some((session) => parent.sessions.includes(session))
 
 /** A question as the task holds it. One it holds already keeps who answers it and whether that one was told. */
-const opened = (details: Details, question: Question, session: SessionId): OpenQuestion => {
+const opened = (details: Details, question: Question, session: SessionId, toParent: boolean): OpenQuestion => {
   const known = details.questions.find((q) => q.id === question.id)
 
-  return { ...question, session, forParent: known?.forParent ?? worksForParent(details), told: known?.told ?? false }
+  return { ...question, session, forParent: known?.forParent ?? toParent, told: known?.told ?? false }
 }
 
 const settle = (details: Details) => {
@@ -300,7 +310,7 @@ export const taskMachine = Machine.make({
       ],
       questions: [
         ...without(state.questions, (q) => q.session === event.session),
-        ...event.questions.map((question) => opened(state, question, event.session)),
+        ...event.questions.map((question) => opened(state, question, event.session, event.toParent)),
       ],
     })
   })
@@ -338,7 +348,7 @@ export const taskMachine = Machine.make({
       ...detailsOf(state),
       questions: [
         ...without(state.questions, (q) => q.id === event.question.id),
-        opened(state, event.question, event.session),
+        opened(state, event.question, event.session, event.toParent),
       ],
     }),
   )

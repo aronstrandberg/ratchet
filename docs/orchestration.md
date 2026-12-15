@@ -37,15 +37,20 @@ delivers pending messages, which the gateway asks for every few seconds.
 
 ## Decisions up the tree
 
-A decision raised on a worker's task, one with a brief or a report and a task
-above it, goes to the orchestrator instead of the user: its sessions get the
-decision's card with a turn, and it stays out of the inbox and does not put the
-worker's task in `NeedsMe`. The orchestrator answers with `decision_answer`,
-which wakes the worker with the answer, or hands it up with `decision_escalate`
-and a note of what it knows, added to the brief. It goes to the task above the
-orchestrator when that one orchestrates too, otherwise to the user, whose
-coordinator hears of it and whose inbox lists it; the worker's task then waits
-on the user.
+A decision goes to the task above the one that raised it, when that task's
+sessions are others than the asker's: a fork, a delegated worker or a worker of
+a worker. A session that only moved to a new task below its old one asks the
+user, as before. The task above gets the decision's card with a turn; the
+decision stays out of the inbox and does not put the asking task in `NeedsMe`.
+Its sessions answer with `decision_answer`, which wakes the asker, or hand it up
+with `decision_escalate` and a note, added to the brief. Each hand-up goes one
+task higher. At the top it reaches the user: the inbox lists it, a coordinator
+seated with `inbox_watch` hears of it, and the asking task waits on the user.
+
+The user is not tied to one session. A decision may be answered by the task it
+was raised or handed to, or by any task above that one, so the user answers in
+whichever session of the tree they are talking to: one session per topic works
+as well as a single coordinator.
 
 ## Delegating
 

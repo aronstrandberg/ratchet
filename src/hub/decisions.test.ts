@@ -157,7 +157,7 @@ test("the coordinator hears of a decision without a turn, and its answer wakes t
       const chose = Answer.cases.Chose.make({ option: "golink" })
 
       expect((yield* Effect.flip(decisions.answerFrom(session, raised.decision, chose, "")))._tag).toBe(
-        "NotCoordinator",
+        "OwnDecision",
       )
 
       yield* decisions.answerFrom(coordinator, raised.decision, chose, "")
@@ -264,5 +264,55 @@ test("an orchestrator hands a worker's decision up to the user with its note, an
       expect(card?.id).toBe(raised.decision)
       expect(card?.spec.brief).toContain("The golink pool is idle at night")
       expect(Result.isFailure(yield* Effect.result(decisions.escalate(session, raised.decision, "again")))).toBe(true)
+    }),
+  ))
+
+test("a decision climbs the tree one task at a time, and any session above the asking one answers it for the user", () =>
+  run(
+    Effect.gen(function* () {
+      const { tasks, decisions, index, outside } = yield* setUp
+      const orchestrator = SessionId.make("ses_o")
+      const worker = SessionId.make("ses_w")
+
+      const opened = (id: SessionId, of: SessionId) =>
+        SessionFact.cases.Opened.make({
+          session: id,
+          title: id,
+          origin: SessionOrigin.cases.Fork.make({ of }),
+          running: false,
+          subagents: [],
+          questions: [],
+        })
+
+      yield* tasks.observe([opened(orchestrator, session), opened(worker, orchestrator)])
+      const raised = yield* decisions.raise(worker, waits, Option.none())
+
+      // A fork with no brief still answers to the task above.
+      expect((yield* index.inbox).waiting).toEqual([])
+      expect((yield* outside.wakes).at(-1)?.session).toBe(orchestrator)
+
+      yield* decisions.escalate(orchestrator, raised.decision, "Planning knows the budget.")
+      expect((yield* outside.wakes).at(-1)?.session).toBe(session)
+      expect((yield* index.inbox).waiting).toEqual([])
+
+      yield* decisions.escalate(session, raised.decision, "Ours to ask the user.")
+      expect((yield* index.inbox).waiting.map((row) => row.id)).toEqual([raised.decision])
+
+      // The user said it in the orchestrator's session, which is above the worker though not the top.
+      yield* decisions.answerFrom(orchestrator, raised.decision, Answer.cases.Chose.make({ option: "golink" }), "")
+      expect((yield* outside.wakes).at(-1)?.session).toBe(worker)
+      expect((yield* index.inbox).waiting).toEqual([])
+    }),
+  ))
+
+test("a session that moves to a new task below its old one still asks the user", () =>
+  run(
+    Effect.gen(function* () {
+      const { tasks, decisions, index } = yield* setUp
+
+      yield* tasks.start(session, "Grow ci-amd64", "child")
+      const raised = yield* decisions.raise(session, waits, Option.none())
+
+      expect((yield* index.inbox).waiting.map((row) => row.id)).toEqual([raised.decision])
     }),
   ))

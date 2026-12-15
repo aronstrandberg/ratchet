@@ -62,7 +62,8 @@ const instructions = `Ratchet tracks this session's work as tasks. A session wor
   user what it would change. Confirm it only when the user has asked this session to.
 - Decide small details that can be undone yourself, without asking. When a choice is the user's and you
   have a recommendation, call decision_raise instead of the question tool, then tell the user in a sentence
-  that you raised it. The user answers in this session or in their coordinator's session, and Ratchet
+  that you raised it. When this session's task sits below another session's task, that session answers it
+  or hands it up; otherwise the user answers, in this session or in any session above it. Ratchet
   messages this session with an answer given elsewhere. A choice that can be undone does not stop you: act
   on your recommendation at once, and undo it if the user chooses otherwise. A choice that cannot be undone
   waits for the answer: changing production, deleting data, sending messages to people, merging, spending
@@ -70,10 +71,14 @@ const instructions = `Ratchet tracks this session's work as tasks. A session wor
   an answer and where you have no recommendation.
 - When the user answers a decision in this session's own window instead, or the question no longer
   matters, call decision_close.
-- The user may make one session the coordinator, with inbox_watch. Ratchet then posts each decision there
-  when it opens and when it closes, without starting a turn. In that session, show a decision's brief and
-  options as Ratchet wrote them, and call decision_answer only with what the user said in this turn. Never
-  call inbox_watch or decision_answer on your own.`
+- A decision from a task below yours comes to this session with a turn. Answer it with decision_answer when
+  your brief or the user's standing instructions settle it, or hand it up with decision_escalate and a note.
+  A decision that reached the user can be answered in any session above the task that raised it, with
+  decision_answer and only what the user said in this turn.
+- The user may make one session the coordinator, with inbox_watch. Ratchet then posts each decision for the
+  user there when it opens and when it closes, without starting a turn. In that session, show a decision's
+  brief and options as Ratchet wrote them, and call decision_answer only with what the user said in this
+  turn. Never call inbox_watch on your own.`
 
 const Failure = Schema.Struct({ message: Schema.String })
 
@@ -271,7 +276,7 @@ const SubagentDeclare = Tool.make("subagent_declare", {
 
 const DecisionRaise = Tool.make("decision_raise", {
   description:
-    "Ask for a choice, with your recommendation, on this session's current task. When your task works for an orchestrator (it has a brief from the task above), the orchestrator answers, or hands it up to the user with its own note; otherwise the user answers, in this session or in their coordinator's session. The answer's meanwhile field says what to do until then, and its wakes field whether Ratchet will message this session with an answer given elsewhere; when it is false, ask here.",
+    "Ask for a choice, with your recommendation, on this session's current task. When your task sits below another session's task, that task's sessions answer, or hand it up the tree with their own note; at the top the user answers, in this session, in a session above it, or in their coordinator's session. The answer's meanwhile field says what to do until then, and its wakes field whether Ratchet will message this session with an answer given elsewhere; when it is false, ask here.",
   parameters: Schema.Struct({
     question: DecisionSpec.fields.question.annotate({ description: "The question, in at most 140 characters." }),
     brief: DecisionSpec.fields.brief.annotate({
@@ -349,7 +354,7 @@ const InboxList = Tool.make("inbox_list", {
 
 const DecisionAnswer = Tool.make("decision_answer", {
   description:
-    "Answer a decision: a decision a worker of your task raised, as its orchestrator, or, from the coordinator's session only, a decision for the user with what the user said in this turn. Ratchet messages the session that asked, unless the answer confirms the option it already acts on.",
+    "Answer a decision raised by a task below yours: as its orchestrator when it was raised or handed up to your task, or, when it reached the user, with what the user said in this turn. The coordinator's session may also answer the user's decisions. Ratchet messages the session that asked, unless the answer confirms the option it already acts on.",
   parameters: Schema.Struct({
     decision: DecisionId.annotate({ description: "The decision's ID, starting with dec_." }),
     option: Schema.optional(Schema.String).annotate({ description: "The label of the option the user chose." }),
@@ -366,7 +371,7 @@ const DecisionAnswer = Tool.make("decision_answer", {
 
 const DecisionEscalate = Tool.make("decision_escalate", {
   description:
-    "Hand a decision a worker of your task raised up, when it is not yours to decide: to the orchestrator above you, or to the user. Add what you know that the worker does not, such as how it bears on the other workers. The worker keeps waiting or acting on its recommendation meanwhile.",
+    "Hand a decision raised below your task up the tree, when it is not yours to decide: to the task above yours, or to the user at the top. Add what you know that the worker does not, such as how it bears on the other workers. The worker keeps waiting or acting on its recommendation meanwhile.",
   parameters: Schema.Struct({
     decision: DecisionId.annotate({ description: "The decision's ID, starting with dec_." }),
     note: Schema.String.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(1_500))).annotate({
@@ -569,7 +574,6 @@ type ToolFailure =
   | Decisions.DecisionClosed
   | Decisions.NotADecisionOfSession
   | Decisions.UnknownOption
-  | Decisions.NotCoordinator
   | Decisions.OwnDecision
   | Decisions.SeatTaken
   | Decisions.NotAddressee
@@ -603,17 +607,16 @@ const explain = Match.type<ToolFailure>().pipe(
     DecisionClosed: (failure) => failure.message,
     NotADecisionOfSession: (failure) => failure.message,
     UnknownOption: (failure) => failure.message,
-    NotCoordinator: (failure) => `${failure.message}. The user makes a session the coordinator with inbox_watch.`,
     NoAnswer: (failure) => failure.message,
     NotYourTask: (failure) => failure.message,
     UnknownTask: (failure) => `${failure.message}. task_current names this session's task.`,
     NotYourWorker: (failure) => `${failure.message}. task_children lists your workers.`,
     UnknownQuestion: (failure) => failure.message,
     NotRelated: (failure) => `${failure.message}. task_children lists your workers.`,
-    OwnDecision: (failure) => `${failure.message}, in the session that raised it.`,
+    OwnDecision: (failure) => failure.message,
     NotAddressee: (failure) =>
-      `${failure.message}: a worker's decision is answered by the orchestrator it was raised to, and the user's by the coordinator.`,
-    ForTheUser: (failure) => `${failure.message}, so there is nothing to hand up.`,
+      `${failure.message}. A decision is answered by the task it was raised or handed to, or a task above that one.`,
+    ForTheUser: (failure) => `${failure.message}: nothing is above this task. Ask the user in this session, and answer with decision_answer in their words.`,
     SeatTaken: (failure) =>
       `${failure.message}. Move it here only if the user asked: call inbox_watch again with replace true.`,
     UnknownReference: (failure) =>
