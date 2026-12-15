@@ -1,9 +1,10 @@
 import { WorkerEntrypoint } from "cloudflare:workers"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import type { Env } from "../env.ts"
 import { forBinding } from "../failure.ts"
 import { Answer, DecisionId } from "../protocol/decision.ts"
 import { ResourceFacts, ResourceRef } from "../protocol/resource.ts"
+import type { SessionId } from "../protocol/ids.ts"
 import { Binding, SessionFact } from "../protocol/session.ts"
 import { type Services, runtime } from "./cluster.ts"
 import * as Decisions from "./decisions.ts"
@@ -14,6 +15,19 @@ import * as Tasks from "./tasks.ts"
 import * as Wakes from "./wakes.ts"
 
 const decodeFacts = Schema.decodeEffect(Schema.Array(SessionFact))
+
+/** The session a fact says waits on a question, if it says so. */
+const askingSession = SessionFact.match({
+  Opened: (fact): ReadonlyArray<SessionId> => (fact.questions.length > 0 ? [fact.session] : []),
+  Asked: (fact) => [fact.of],
+  Started: () => [],
+  Idle: () => [],
+  Renamed: () => [],
+  SubagentStarted: () => [],
+  SubagentStopped: () => [],
+  Answered: () => [],
+})
+
 const encodeBindings = Schema.encodeEffect(Schema.Array(Binding))
 const decodeObservation = Schema.decodeEffect(ResourceFacts)
 const encodeRefs = Schema.encodeEffect(Schema.Array(ResourceRef))
@@ -39,8 +53,18 @@ export class Hub extends WorkerEntrypoint<Env> {
     return this.#run(
       Effect.gen(function* () {
         const tasks = yield* Tasks.Service
+        const reports = yield* Reports.Service
+        const decoded = yield* decodeFacts(facts)
+        const bindings = yield* tasks.observe(decoded)
 
-        return yield* encodeBindings(yield* tasks.observe(yield* decodeFacts(facts)))
+        // A worker's question goes to its orchestrator.
+        for (const session of new Set(decoded.flatMap(askingSession))) {
+          const task = yield* Effect.option(tasks.taskOf(session))
+
+          if (Option.isSome(task)) yield* reports.relayQuestions(task.value)
+        }
+
+        return yield* encodeBindings(bindings)
       }).pipe(Effect.withSpan("Hub.sessionFacts", { attributes: { "ratchet.facts": facts.length } })),
     )
   }

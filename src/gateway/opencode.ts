@@ -4,7 +4,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { causeText } from "../failure.ts"
 import { Card } from "../protocol/card.ts"
 import { SessionId, type TaskId } from "../protocol/ids.ts"
-import { type Question, SessionFact, SessionOrigin } from "../protocol/session.ts"
+import { type Question, QuestionReply, SessionFact, SessionOrigin } from "../protocol/session.ts"
 import type { Wake } from "../protocol/wake.ts"
 
 /** The OpenCode service did not answer, or answered with something this adapter cannot read. */
@@ -87,6 +87,10 @@ export interface Interface {
    * Sending the same wake-up again adds nothing: OpenCode knows the message by its ID.
    */
   readonly wake: (wake: Wake) => Effect.Effect<void, OpenCodeUnavailable>
+  /** A question a session waits on, as OpenCode holds it, in JSON. */
+  readonly viewQuestion: (id: SessionId, question: Question) => Effect.Effect<string, OpenCodeUnavailable>
+  /** Answers a question a session waits on. */
+  readonly answerQuestion: (id: SessionId, question: Question, reply: QuestionReply) => Effect.Effect<void, OpenCodeUnavailable>
   /** When the user last prompted a session, in milliseconds since the epoch, or null if never. */
   readonly lastPrompt: (id: SessionId) => Effect.Effect<number | null, OpenCodeUnavailable>
   /** Whether a session is in a turn now. */
@@ -563,6 +567,35 @@ export const make = (config: Config): Effect.Effect<Interface, never, HttpClient
         Effect.mapError(failed("read running sessions")),
       )
 
+    const viewQuestion = (id: SessionId, question: Question) =>
+      question.kind === "form"
+        ? getJson(Schema.Struct({ data: Schema.Unknown }), `/api/session/${id}/form/${question.id}`).pipe(
+            Effect.map((form) => JSON.stringify(form.data)),
+            Effect.mapError(failed("read question")),
+          )
+        : getJson(Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String })) }), `/api/session/${id}/permission`).pipe(
+            Effect.map((held) => JSON.stringify(held.data.find((request) => request.id === question.id) ?? null)),
+            Effect.mapError(failed("read question")),
+          )
+
+    const answerQuestion = Effect.fn("OpenCode.answerQuestion")(
+      function* (id: SessionId, question: Question, reply: QuestionReply) {
+        const request = QuestionReply.match(reply, {
+          Form: ({ answer }) =>
+            HttpClientRequest.post(`/api/session/${id}/form/${question.id}/reply`).pipe(
+              HttpClientRequest.bodyJsonUnsafe({ answer }),
+            ),
+          Permission: ({ decision, message }) =>
+            HttpClientRequest.post(`/api/session/${id}/permission/${question.id}/reply`).pipe(
+              HttpClientRequest.bodyJsonUnsafe({ decision, message }),
+            ),
+        })
+
+        yield* http.execute(request)
+      },
+      Effect.mapError(failed("answer question")),
+    )
+
     const lastPrompt = (id: SessionId) =>
       getJson(Prompts, `/api/session/${id}/message`, { type: "user", limit: "1", order: "desc" }).pipe(
         Effect.map((page) => page.data[0]?.time.created ?? null),
@@ -601,6 +634,8 @@ export const make = (config: Config): Effect.Effect<Interface, never, HttpClient
       fork,
       start,
       lastPrompt,
+      viewQuestion,
+      answerQuestion,
       wake,
       running,
       recent,

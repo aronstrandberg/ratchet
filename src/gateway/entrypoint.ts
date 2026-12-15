@@ -5,6 +5,7 @@ import { forBinding } from "../failure.ts"
 import { BuildReadReply } from "../protocol/build.ts"
 import { SessionId, TaskId } from "../protocol/ids.ts"
 import { ReadReply, ResourceRef } from "../protocol/resource.ts"
+import { Question, QuestionReply } from "../protocol/session.ts"
 import { Wake } from "../protocol/wake.ts"
 import type * as Grant from "./grant.ts"
 import * as BuildReads from "./build-reads.ts"
@@ -98,6 +99,36 @@ export class Gateway extends WorkerEntrypoint<Env> {
         const decode = Schema.decodeEffect(SessionId)
 
         return yield* opencode.start(yield* decode(from), yield* decode(id), title, prompt)
+      }),
+    )
+  }
+
+  /** A question a session waits on, as OpenCode holds it, in JSON. */
+  async viewQuestion(session: typeof SessionId.Encoded, question: typeof Question.Encoded): Promise<string> {
+    return this.#run(
+      Effect.gen(function* () {
+        const opencode = yield* OpenCode.Service
+
+        return yield* opencode.viewQuestion(yield* Schema.decodeEffect(SessionId)(session), yield* Schema.decodeEffect(Question)(question))
+      }),
+    )
+  }
+
+  /** Answers a question a session waits on. */
+  async answerQuestion(
+    session: typeof SessionId.Encoded,
+    question: typeof Question.Encoded,
+    reply: typeof QuestionReply.Encoded,
+  ): Promise<void> {
+    return this.#run(
+      Effect.gen(function* () {
+        const opencode = yield* OpenCode.Service
+
+        return yield* opencode.answerQuestion(
+          yield* Schema.decodeEffect(SessionId)(session),
+          yield* Schema.decodeEffect(Question)(question),
+          yield* Schema.decodeEffect(QuestionReply)(reply),
+        )
       }),
     )
   }
