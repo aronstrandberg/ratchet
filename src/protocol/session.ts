@@ -18,6 +18,17 @@ export const Question = Schema.Struct({
 
 export type Question = typeof Question.Type
 
+/** A value of a form's field, as OpenCode takes it. */
+const FormValue = Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Array(Schema.String)])
+
+/** An answer to a question a session waits on: a permission decision, or a form's values by field. */
+export const QuestionReply = Schema.TaggedUnion({
+  Permission: { decision: Schema.Literals(["once", "always", "reject"]), message: Schema.NullOr(Schema.String) },
+  Form: { answer: Schema.Record(Schema.String, FormValue) },
+})
+
+export type QuestionReply = typeof QuestionReply.Type
+
 /**
  * What the gateway tells the hub about OpenCode sessions. Facts carry no message content.
  *

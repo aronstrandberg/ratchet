@@ -11,6 +11,8 @@ import type { CellUnavailable } from "./cells.ts"
 import * as Briefs from "./briefs.ts"
 import * as Delegation from "./delegation.ts"
 import * as Messages from "./messages.ts"
+import * as Questions from "./questions.ts"
+import { QuestionReply } from "../protocol/session.ts"
 import * as Reports from "./reports.ts"
 import * as Decisions from "./decisions.ts"
 import { type Services, runtime } from "./cluster.ts"
@@ -188,6 +190,41 @@ const TaskMessage = Tool.make("task_message", {
     }),
   }),
   success: Messages.Sent,
+  failure: Failure,
+  failureMode: "return",
+  dependencies: [McpSchema.McpRequestContext],
+})
+
+const questionParameters = {
+  task: TaskId.annotate({ description: "The worker's task, as the notification names it." }),
+  question: Schema.String.annotate({ description: "The question's ID, as the notification names it." }),
+}
+
+const QuestionView = Tool.make("question_view", {
+  description:
+    "Read a question a worker's session waits on, as OpenCode holds it, in JSON: a form's fields, or a permission request's action and resources.",
+  parameters: Schema.Struct(questionParameters),
+  success: Schema.String,
+  failure: Failure,
+  failureMode: "return",
+  dependencies: [McpSchema.McpRequestContext],
+})
+
+const QuestionAnswer = Tool.make("question_answer", {
+  description:
+    "Answer a question a worker's session waits on: a permission request with { _tag: 'Permission', decision: 'once' | 'always' | 'reject', message } (message is null or says why), or a form with { _tag: 'Form', answer } holding a value for each field by its key. Answer only what your brief and the user's standing instructions settle; hand the rest to the user with question_escalate.",
+  parameters: Schema.Struct({ ...questionParameters, reply: QuestionReply }),
+  success: Schema.Struct({}),
+  failure: Failure,
+  failureMode: "return",
+  dependencies: [McpSchema.McpRequestContext],
+})
+
+const QuestionEscalate = Tool.make("question_escalate", {
+  description:
+    "Leave a question a worker's session waits on to the user: it shows in the user's inbox and the worker's task as needing them. Use it when the question is not yours to settle.",
+  parameters: Schema.Struct(questionParameters),
+  success: Schema.Struct({}),
   failure: Failure,
   failureMode: "return",
   dependencies: [McpSchema.McpRequestContext],
@@ -463,6 +500,9 @@ const SessionTools = Toolkit.make(
   TaskDelegate,
   TaskChildren,
   TaskMessage,
+  QuestionView,
+  QuestionAnswer,
+  QuestionEscalate,
   PrRegister,
   PrSetStatus,
   PrList,
@@ -537,6 +577,8 @@ type ToolFailure =
   | Briefs.NotYourTask
   | Briefs.UnknownTask
   | Messages.NotRelated
+  | Questions.NotYourWorker
+  | Questions.UnknownQuestion
   | NoAnswer
   | UnknownReference
   | ResourceNotFound
@@ -565,6 +607,8 @@ const explain = Match.type<ToolFailure>().pipe(
     NoAnswer: (failure) => failure.message,
     NotYourTask: (failure) => failure.message,
     UnknownTask: (failure) => `${failure.message}. task_current names this session's task.`,
+    NotYourWorker: (failure) => `${failure.message}. task_children lists your workers.`,
+    UnknownQuestion: (failure) => failure.message,
     NotRelated: (failure) => `${failure.message}. task_children lists your workers.`,
     OwnDecision: (failure) => `${failure.message}, in the session that raised it.`,
     NotAddressee: (failure) =>
@@ -614,6 +658,10 @@ const handlers = (env: Env) => {
     use: (messages: Messages.Interface, session: SessionId) => Effect.Effect<A, E>,
   ) => Effect.flatMap(caller, (session) => run(Effect.flatMap(Messages.Service, (service) => use(service, session))))
 
+  const questions = <A, E extends ToolFailure>(
+    use: (questions: Questions.Interface, session: SessionId) => Effect.Effect<A, E>,
+  ) => Effect.flatMap(caller, (session) => run(Effect.flatMap(Questions.Service, (service) => use(service, session))))
+
   const reports = <A, E extends ToolFailure>(use: (reports: Reports.Interface, session: SessionId) => Effect.Effect<A, E>) =>
     Effect.flatMap(caller, (session) => run(Effect.flatMap(Reports.Service, (service) => use(service, session))))
 
@@ -636,6 +684,11 @@ const handlers = (env: Env) => {
         delegation((service, session) => service.delegate(session, title, brief, links ?? [])),
       task_children: ({ task }) => delegation((service, session) => service.workers(session, Option.fromUndefinedOr(task))),
       task_message: ({ task, text }) => messages((service, session) => service.send(session, task, text)),
+      question_view: ({ task, question }) => questions((service, session) => service.view(session, task, question)),
+      question_answer: ({ task, question, reply }) =>
+        questions((service, session) => Effect.as(service.answer(session, task, question, reply), {})),
+      question_escalate: ({ task, question }) =>
+        questions((service, session) => Effect.as(service.escalate(session, task, question), {})),
       task_report: ({ state, note, result }) => reports((service, session) => service.report(session, state, note, result ?? null)),
       subagent_declare: ({ session: subagent, kind }) =>
         tasks((service, session) => service.declareSubagent(session, subagent, kind)),

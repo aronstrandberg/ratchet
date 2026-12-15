@@ -74,6 +74,11 @@ export interface Interface {
    * time it goes quiet. Answers how many it told.
    */
   readonly checkQuiet: (quiet: Duration.Input) => Effect.Effect<number, Failure>
+  /**
+   * Tells the task above of each question in the task's sessions that it answers and has not heard of: a form or
+   * a permission request the worker waits on. Answers how many it told.
+   */
+  readonly relayQuestions: (task: TaskId) => Effect.Effect<number, Failure>
 }
 
 /** The reports of tasks to the tasks above them. */
@@ -166,7 +171,28 @@ export const make = Effect.gen(function* () {
     return told
   })
 
-  return Service.of({ report, checkQuiet })
+  const relayQuestions = Effect.fn("Reports.relayQuestions")(function* (task: TaskId) {
+    const now = yield* Clock.currentTimeMillis
+    const state = yield* cells.task(task)
+    let told = 0
+
+    if (isUnborn(state)) return told
+
+    for (const question of state.questions) {
+      if (!question.forParent || question.told) continue
+      const marked = yield* cells.sendTask(task, TaskEvent.QuestionTold({ id: question.id }))
+
+      if (isUnborn(marked)) continue
+      const what = question.kind === "form" ? "a question" : "a permission request"
+      const line = `It waits on your answer to ${what} in session ${question.session}: "${oneLine(question.title)}" (${question.id}). Read it with question_view, answer it with question_answer, or hand it to the user with question_escalate.`
+
+      if (yield* tellAbove(task, marked, line, null, true, `question:${task}:${question.id}`, now)) told++
+    }
+
+    return told
+  })
+
+  return Service.of({ report, checkQuiet, relayQuestions })
 })
 
 /** The reports, still in need of the cells, the tasks and the messages to sessions. */

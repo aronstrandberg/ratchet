@@ -16,7 +16,16 @@ const Subagent = Schema.Struct({
   kind: Schema.Literals(["working", "watching"]),
 })
 
-const OpenQuestion = Schema.Struct({ ...Question.fields, session: SessionId })
+const OpenQuestion = Schema.Struct({
+  ...Question.fields,
+  session: SessionId,
+  /** Whether the task above answers it, since the task works for an orchestrator, so it does not put the task in `NeedsMe`. */
+  forParent: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  /** Whether the task above has been told of it. */
+  told: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+})
+
+export type OpenQuestion = typeof OpenQuestion.Type
 
 /**
  * A resource the task follows, with what the attaching session last said about its work on it.
@@ -193,6 +202,10 @@ export const TaskEvent = Event({
   BriefSet: { text: Brief.fields.text, links: Brief.fields.links, session: SessionId },
   /** A session of the task reported where it stands to the task above. */
   Reported: Report.fields,
+  /** The task above was told of a question in this task's sessions. */
+  QuestionTold: { id: Schema.String },
+  /** The task above handed a question of this task's sessions to the user. */
+  QuestionEscalated: { id: Schema.String },
   /** The task above was told that this task went quiet. */
   StallTold: { at: Schema.Number },
   /** A message or report from another task started a turn in this task's sessions. */
@@ -217,6 +230,17 @@ const detailsOf = (state: Details): Details => ({
   treeTurns: state.treeTurns,
 })
 
+/** Whether a task works for an orchestrator: it has a task above and a brief or a report. */
+export const worksForParent = (details: Details) =>
+  details.parent !== null && (details.brief !== null || details.report !== null)
+
+/** A question as the task holds it. One it holds already keeps who answers it and whether that one was told. */
+const opened = (details: Details, question: Question, session: SessionId): OpenQuestion => {
+  const known = details.questions.find((q) => q.id === question.id)
+
+  return { ...question, session, forParent: known?.forParent ?? worksForParent(details), told: known?.told ?? false }
+}
+
 const settle = (details: Details) => {
   const waitsOnMe = details.attachments.some(
     (attachment) => attachment.ended === null && attachment.status === "waiting-user",
@@ -224,7 +248,9 @@ const settle = (details: Details) => {
 
   const decided = details.decisions.some((decision) => decision.waits && !decision.forParent)
 
-  if (details.questions.length > 0 || waitsOnMe || decided) return TaskState.NeedsMe(details)
+  const asked = details.questions.some((question) => !question.forParent)
+
+  if (asked || waitsOnMe || decided) return TaskState.NeedsMe(details)
 
   if (details.running.length > 0 || details.subagents.some((s) => s.kind === "working")) {
     return TaskState.Working(details)
@@ -274,7 +300,7 @@ export const taskMachine = Machine.make({
       ],
       questions: [
         ...without(state.questions, (q) => q.session === event.session),
-        ...event.questions.map((question) => ({ ...question, session: event.session })),
+        ...event.questions.map((question) => opened(state, question, event.session)),
       ],
     })
   })
@@ -312,8 +338,17 @@ export const taskMachine = Machine.make({
       ...detailsOf(state),
       questions: [
         ...without(state.questions, (q) => q.id === event.question.id),
-        { ...event.question, session: event.session },
+        opened(state, event.question, event.session),
       ],
+    }),
+  )
+  .on(open, TaskEvent.QuestionTold, ({ state, event }) =>
+    settle({ ...detailsOf(state), questions: state.questions.map((q) => (q.id === event.id ? { ...q, told: true } : q)) }),
+  )
+  .on(open, TaskEvent.QuestionEscalated, ({ state, event }) =>
+    settle({
+      ...detailsOf(state),
+      questions: state.questions.map((q) => (q.id === event.id ? { ...q, forParent: false } : q)),
     }),
   )
   .on(open, TaskEvent.QuestionAnswered, ({ state, event }) =>

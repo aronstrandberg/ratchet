@@ -73,7 +73,16 @@ minutes, and 20 since the user last prompted the task or any task above it. Past
 the guard they arrive without a turn, and the agent reads them with its next
 one.
 
+## Questions up the tree
+
+A form or a permission request in a worker's session goes to the orchestrator,
+the same way its decisions do: it does not put the worker's task in `NeedsMe` or
+show in the user's inbox, and the orchestrator's sessions are woken once for it,
+through the guard. The orchestrator reads it with `question_view` and answers it
+with `question_answer`, which Ratchet carries to OpenCode, or leaves it to the
+user with `question_escalate`, after which the worker's task needs the user and
+the inbox lists the question.
+
 ## Still to build
 
-1. Notes without a turn when a worker waits on a question or a permission
-   request, or its pull request merges or closes.
+1. A note without a turn when a worker's pull request merges or closes.

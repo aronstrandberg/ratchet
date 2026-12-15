@@ -284,7 +284,10 @@ export const make = (database: Database): Effect.Effect<Interface> =>
         sessions: state.sessions,
         running: state.running,
         subagents: state.subagents.map(({ session, kind }) => ({ session, kind })),
-        questions: state.questions.map(({ id, kind, title, session }) => ({ id, kind, title, session })),
+        // A question an orchestrator answers is not the user's to see.
+        questions: state.questions
+          .filter((question) => !question.forParent)
+          .map(({ id, kind, title, session }) => ({ id, kind, title, session })),
         attachments: state.attachments.map(({ resource, relation, status, note, ended }) => ({
           resource,
           relation,
