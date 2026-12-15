@@ -83,6 +83,8 @@ with `question_answer`, which Ratchet carries to OpenCode, or leaves it to the
 user with `question_escalate`, after which the worker's task needs the user and
 the inbox lists the question.
 
-## Still to build
+## Ended work
 
-1. A note without a turn when a worker's pull request merges or closes.
+When a resource a worker owns ends (its pull request merges or closes, its issue
+is finished or cancelled), the orchestrator's sessions get a note without a
+turn, gathered with whatever else reaches them.

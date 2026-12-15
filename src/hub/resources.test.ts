@@ -6,6 +6,7 @@ import type { LinearIssueFacts } from "../protocol/linear.ts"
 import type { Check, PullRequestFacts } from "../protocol/pull-request.ts"
 import { ResourceFacts, ResourceRef } from "../protocol/resource.ts"
 import { SessionFact, SessionOrigin } from "../protocol/session.ts"
+import * as Delegation from "./delegation.ts"
 import * as Index from "./index-store.ts"
 import * as Resources from "./resources.ts"
 import * as Tasks from "./tasks.ts"
@@ -539,5 +540,38 @@ test("an ended resource is listed from what the task and the index hold, without
 
       const listed = yield* pullRequests.list(session)
       expect(listed.resources.map((row) => [row.resource, row.state, row.ended])).toEqual([["o/r#1", "Merged", "merged"]])
+    }),
+  ))
+
+test("a worker's own pull request merging is a note for its orchestrator, without a turn", () =>
+  run(
+    Effect.gen(function* () {
+      const tasks = yield* Tasks.Service
+      const outside = yield* TestHub.Control
+      const resources = yield* Resources.Service
+
+      yield* tasks.observe([
+        SessionFact.cases.Opened.make({
+          session,
+          title: "Split pkg/api",
+          origin: SessionOrigin.cases.Root.make({}),
+          running: false,
+          subagents: [],
+          questions: [],
+        }),
+      ])
+      yield* outside.publish(facts())
+
+      const worker = yield* Effect.flatMap(Delegation.Service, (delegation) =>
+        delegation.delegate(session, "Billing routes", "Move the billing routes.", []),
+      )
+
+      yield* resources.register(worker.session, ref, "owns")
+      yield* resources.observe(facts({ state: "merged" }))
+      yield* Effect.flatMap(Wakes.Service, (wakes) => wakes.deliverPending)
+
+      const told = (yield* outside.wakes).filter((wake) => wake.session === session)
+      expect(told.map((wake) => wake.resume)).toEqual([false])
+      expect(told[0]?.text).toContain("o/r#1 merged.")
     }),
   ))
