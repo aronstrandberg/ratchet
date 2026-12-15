@@ -59,7 +59,17 @@ const stalled = (task: LiveTask) =>
   (task.report === null || task.report.state === "working")
 
 /** One line of a wake-up holds no line break, so the parts of a result become one line. */
-const oneLine = (text: string) => text.replaceAll(/\s*\n\s*/g, " / ").trim()
+export const oneLine = (text: string) => text.replaceAll(/\s*\n\s*/g, " / ").trim()
+
+/** A line about a worker's task for the sessions of the task above, in a resource's shape so a burst gathers. */
+export const aboveText = (task: TaskId, child: LiveTask, aboveTitle: string, line: string, result: string | null) =>
+  [
+    `Ratchet: worker task "${child.title}" (${task}, session ${child.sessions.join(", ")}) changed.`,
+    `- ${line}`,
+    ...(result === null ? [] : [`- Result: ${oneLine(result)}`]),
+    `It belongs to your task "${aboveTitle}".`,
+    "This is an automatic notification, not a message from the user. task_children and task_brief say more.",
+  ].join("\n")
 
 /** Where workers stand, as they report it to the task above them. */
 export interface Interface {
@@ -111,13 +121,7 @@ export const make = Effect.gen(function* () {
     // Past the guard on turns between tasks, the orchestrator reads it with its next turn.
     const turn = resume && (yield* guard.claim(parent, at))
 
-    const text = [
-      `Ratchet: worker task "${child.title}" (${task}, session ${child.sessions.join(", ")}) changed.`,
-      `- ${line}`,
-      ...(result === null ? [] : [`- Result: ${oneLine(result)}`]),
-      `It belongs to your task "${above.title}".`,
-      "This is an automatic notification, not a message from the user. task_children and task_brief say more.",
-    ].join("\n")
+    const text = aboveText(task, child, above.title, line, result)
 
     for (const reader of above.sessions) {
       yield* wakes.send(parent, { id: `${id}:${reader}`, session: reader, text, resume: turn, gather: true, at })

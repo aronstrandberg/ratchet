@@ -23,7 +23,8 @@ import * as PullRequest from "./pull-request.ts"
 import * as ResourceSource from "./resource-source.ts"
 import { boundTask } from "./session.ts"
 import type { Subscriber } from "./subscribers.ts"
-import { TaskEvent, isUnborn } from "./task.ts"
+import { aboveText } from "./reports.ts"
+import { TaskEvent, type TaskState, isUnborn, worksForParent } from "./task.ts"
 import * as Tasks from "./tasks.ts"
 import { type Attention, strongest } from "./attention.ts"
 import * as WakePolicy from "./wake-policy.ts"
@@ -519,6 +520,22 @@ export const make = Effect.gen(function* () {
     yield* cells.sendTask(task, TaskEvent.Detached({ resource: keyOf(ref) }))
   })
 
+  /**
+   * Tells the task above a worker's task, without a turn, that a resource the worker owns ended: its pull request
+   * merged or closed, its issue finished.
+   */
+  const noteAbove = Effect.fnUntraced(function* (task: TaskId, child: TaskState, label: string, outcome: Outcome, at: number) {
+    if (isUnborn(child) || child.parent === null || !worksForParent(child)) return
+    const above = yield* cells.task(child.parent)
+
+    if (isUnborn(above)) return
+    const text = aboveText(task, child, above.title, `${label} ${outcome}.`, null)
+
+    for (const reader of above.sessions) {
+      yield* wakes.send(child.parent, { id: `ended:${task}:${label}:${reader}`, session: reader, text, resume: false, gather: true, at })
+    }
+  })
+
   /** Applies an observation and tells the tasks it concerns. */
   const settle = Effect.fn("Resources.settle")(function* (observed: ResourceFacts) {
     const key = keyOf(subjectOf(observed))
@@ -528,7 +545,9 @@ export const make = Effect.gen(function* () {
     // Every follower learns that it ended, whether or not its session is woken.
     if (standing.outcome !== null && notices.length > 0) {
       for (const subscriber of standing.subscribers) {
-        yield* cells.sendTask(subscriber.task, TaskEvent.ResourceEnded({ resource: key, outcome: standing.outcome }))
+        const after = yield* cells.sendTask(subscriber.task, TaskEvent.ResourceEnded({ resource: key, outcome: standing.outcome }))
+
+        if (subscriber.relation === "owns") yield* noteAbove(subscriber.task, after, label, standing.outcome, now)
       }
     }
 
