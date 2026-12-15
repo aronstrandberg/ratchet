@@ -6,7 +6,7 @@ import * as Cells from "./cells.ts"
 import type { IndexError } from "./index-store.ts"
 import * as SessionControl from "./session-control.ts"
 import { boundTask, tasksOf as tasksOfState } from "./session.ts"
-import { type LiveTask, SubagentKind, TaskEvent, firstTaskOf, isUnborn } from "./task.ts"
+import { type LiveTask, SubagentKind, TaskEvent, answersToParent, firstTaskOf, isUnborn } from "./task.ts"
 
 /** A task as a session sees it. */
 export const TaskView = Schema.Struct({
@@ -160,6 +160,16 @@ export const make = Effect.gen(function* () {
     return isUnborn(state) ? yield* new NoTask({ session }) : { id, state }
   })
 
+  /** Whether the task answers to the task above it. */
+  const toParent = Effect.fnUntraced(function* (task: TaskId) {
+    const state = yield* cells.task(task)
+
+    if (isUnborn(state) || state.parent === null) return false
+    const above = yield* cells.task(state.parent)
+
+    return answersToParent(state, isUnborn(above) ? null : above)
+  })
+
   /** Sends an event to the task a session works on, when the hub knows the session. */
   const toTaskOf = (session: SessionId, event: typeof TaskEvent.Type) =>
     Effect.flatMap(boundOf(session), (task) =>
@@ -208,6 +218,7 @@ export const make = Effect.gen(function* () {
           running: fact.running,
           subagents: fact.subagents,
           questions: fact.questions,
+          toParent: yield* toParent(task),
         }),
       )
     }
@@ -223,7 +234,14 @@ export const make = Effect.gen(function* () {
       Renamed: ({ session, title }) => Effect.as(nameFirstTask(session, title), Option.none<Binding>()),
       SubagentStarted: ({ of, session }) => toTaskOf(of, TaskEvent.SubagentStarted({ of, session })),
       SubagentStopped: ({ of, session }) => toTaskOf(of, TaskEvent.SubagentStopped({ session })),
-      Asked: ({ of, question }) => toTaskOf(of, TaskEvent.QuestionAsked({ session: of, question })),
+      Asked: ({ of, question }) =>
+        Effect.flatMap(boundOf(of), (task) =>
+          task === null
+            ? Effect.succeed(Option.none<Binding>())
+            : Effect.flatMap(toParent(task), (up) =>
+                Effect.as(cells.sendTask(task, TaskEvent.QuestionAsked({ session: of, question, toParent: up })), Option.none<Binding>()),
+              ),
+        ),
       Answered: ({ of, id }) => toTaskOf(of, TaskEvent.QuestionAnswered({ id })),
     })
 
@@ -262,6 +280,7 @@ export const make = Effect.gen(function* () {
         questions: from.state.questions
           .filter((question) => question.session === session)
           .map(({ id, kind, title }) => ({ id, kind, title })),
+        toParent: false,
       }),
     )
 
@@ -272,7 +291,7 @@ export const make = Effect.gen(function* () {
     }
 
     yield* cells.bind(session, id)
-    yield* cells.sendTask(from.id, TaskEvent.Observed({ session, running: false, subagents: [], questions: [] }))
+    yield* cells.sendTask(from.id, TaskEvent.Observed({ session, running: false, subagents: [], questions: [], toParent: false }))
     // The session's metadata is a copy for people who read the session. The gateway writes it again each
     // time it connects to OpenCode, so a failed write here is repaired then.
     yield* control.recordTask(session, id).pipe(
