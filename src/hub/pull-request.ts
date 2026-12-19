@@ -58,6 +58,10 @@ const open = {
   reviewed: Schema.NullOr(Schema.Boolean).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   /** The code review checks on the head, and how each ended or that it still runs. */
   reviewChecks: Schema.Array(Check).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  /** The checks on the head that CI does not count and that are not code reviews. */
+  optional: Schema.Array(Check).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  /** Whether a code review check has run on any head of the pull request. */
+  reviewSeen: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   threads: Schema.Array(Thread),
   reviews: Schema.Array(Review),
   /**
@@ -86,12 +90,17 @@ export const PullRequestEvent = Event({
   Detached: { task: TaskId },
 })
 
-/** CI counts the checks the base branch requires, or every check when it requires none. */
+/** The checks CI counts: the ones the base branch requires, or every check when it requires none. */
+const countedChecks = (checks: ReadonlyArray<Check>): ReadonlyArray<Check> => {
+  const required = checks.filter((check) => check.required)
+
+  return required.length > 0 ? required : checks
+}
+
 const ci = (checks: ReadonlyArray<Check>): Ci => {
   if (checks.length === 0) return Ci.cases.Absent.make({})
 
-  const required = checks.filter((check) => check.required)
-  const counted = required.length > 0 ? required : checks
+  const counted = countedChecks(checks)
   const failures = counted.filter((check) => check.state === "failure")
   const failed = failures.map((check) => check.name)
   const said = Object.fromEntries(failures.flatMap((check) => (check.summary === null ? [] : [[check.name, check.summary]])))
@@ -112,6 +121,7 @@ const project = (facts: PullRequestFacts, previous: PullRequestState) => {
 
   const now = ci(facts.checks)
   const reviewChecks = facts.checks.filter((check) => check.review)
+  const counted = new Set(countedChecks(facts.checks))
   const sameHead = isOpen(previous) && previous.head === facts.head
 
   return PullRequestState.Open({
@@ -127,6 +137,8 @@ const project = (facts: PullRequestFacts, previous: PullRequestState) => {
     finished: Ci.guards.Finished(now) ? now.failed : sameHead ? previous.finished : null,
     reviewed: (sameHead && previous.reviewed === true) || (reviewChecks.length > 0 && reviewChecks.every((check) => check.state !== "pending")),
     reviewChecks,
+    optional: facts.checks.filter((check) => !counted.has(check) && !check.review),
+    reviewSeen: (isOpen(previous) && previous.reviewSeen) || reviewChecks.length > 0,
     threads: facts.threads,
     reviews: facts.reviews,
     reviewComments: facts.reviewComments,
@@ -163,13 +175,28 @@ export const pullRequestMachine = Machine.make({
 /** A pull request as a cell: one per pull request key. */
 export const PullRequestEntity = toEntity(pullRequestMachine, { type: "PullRequest" })
 
+const names = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])))
+
 /** Something that happened to a pull request, in terms a task can act on. */
 export const Change = Schema.TaggedUnion({
   HeadMoved: { head: Schema.String },
   /** The first required check failed on this head while others still run. */
   CiFailing: { head: Schema.String, failed: Schema.Array(Schema.String), summaries: checkSummaries },
-  /** CI ended on this head. `failed` is empty when it passed. */
-  CiFinished: { head: Schema.String, failed: Schema.Array(Schema.String), summaries: checkSummaries },
+  /**
+   * CI ended on this head. `failed` is empty when it passed. `running` and `optionalFailed` name the checks CI
+   * does not count that still run or have failed. `noReview` says that no code review check has started on this
+   * head although one ran on an earlier head.
+   */
+  CiFinished: {
+    head: Schema.String,
+    failed: Schema.Array(Schema.String),
+    summaries: checkSummaries,
+    running: names,
+    optionalFailed: names,
+    noReview: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  },
+  /** The checks CI does not count ended on this head after CI did. `failed` names the ones that failed. */
+  ChecksSettled: { head: Schema.String, failed: Schema.Array(Schema.String) },
   /** Every code review check on the head has ended. Told once a head, however often a review runs again. */
   CodeReviewFinished: { head: Schema.String, checks: Schema.Array(Check) },
   ReviewSubmitted: { author: Schema.String, state: Review.fields.state },
@@ -216,6 +243,9 @@ const isOpen = PullRequestState.$is("Open")
 const isMerged = PullRequestState.$is("Merged")
 const isClosed = PullRequestState.$is("Closed")
 
+const namesIn = (checks: ReadonlyArray<Check>, state: Check["state"]) =>
+  checks.flatMap((check) => (check.state === state ? [check.name] : []))
+
 /** Whether CI ended with the same failed checks as when the session was last told of an end. */
 const sameChecks = (told: ReadonlyArray<string> | null, failed: ReadonlyArray<string>) =>
   told !== null && told.length === failed.length && told.every((name) => failed.includes(name))
@@ -236,7 +266,27 @@ const changesWhileOpen = (before: Open, after: Open): ReadonlyArray<Change> => {
   }
 
   if (Ci.guards.Finished(after.ci) && !Ci.guards.Finished(ciBefore) && !sameChecks(told, after.ci.failed)) {
-    found.push(Change.cases.CiFinished.make({ head: after.head, failed: after.ci.failed, summaries: after.ci.summaries }))
+    found.push(
+      Change.cases.CiFinished.make({
+        head: after.head,
+        failed: after.ci.failed,
+        summaries: after.ci.summaries,
+        running: namesIn(after.optional, "pending"),
+        optionalFailed: namesIn(after.optional, "failure"),
+        noReview: after.reviewSeen && after.reviewChecks.length === 0,
+      }),
+    )
+  }
+
+  // Told only when CI ended first, since its end named the checks that still ran.
+  if (
+    sameHead &&
+    Ci.guards.Finished(before.ci) &&
+    Ci.guards.Finished(after.ci) &&
+    before.optional.some((check) => check.state === "pending") &&
+    after.optional.every((check) => check.state !== "pending")
+  ) {
+    found.push(Change.cases.ChecksSettled.make({ head: after.head, failed: namesIn(after.optional, "failure") }))
   }
 
   if (after.reviewed === true && (sameHead ? before.reviewed : false) === false) {
@@ -305,6 +355,8 @@ export const attention = (relation: Relation, change: Change, status: WorkStatus
         // pushed again, so the pass may be of a head it no longer cares about.
         CiFinished: ({ failed }) =>
           failed.length > 0 || status !== "agent-working" ? ("act" as const) : ("screen" as const),
+        ChecksSettled: ({ failed }) =>
+          failed.length > 0 || status !== "agent-working" ? ("act" as const) : ("screen" as const),
         ReviewSubmitted: ({ state }) =>
           state === "changes_requested" || state === "commented" ? ("act" as const) : ("screen" as const),
         CodeReviewFinished: () => "act" as const,
@@ -357,10 +409,19 @@ export const describe = (change: Change): string =>
       `CI is failing on ${short(head)} while other checks still run: ${listed(failed, summaries)}.`,
     CodeReviewFinished: ({ head, checks }) =>
       `Code review finished on ${short(head)}: ${checks.map((check) => `${check.name} ${check.state === "failure" ? "failed" : "passed"}`).join(", ")}.`,
-    CiFinished: ({ head, failed, summaries }) =>
+    CiFinished: ({ head, failed, summaries, running, optionalFailed, noReview }) =>
+      [
+        failed.length === 0
+          ? `CI passed on ${short(head)}.`
+          : `CI finished on ${short(head)} with failing required checks: ${listed(failed, summaries)}.`,
+        ...(running.length > 0 ? [`Checks it does not require still run: ${running.join(", ")}.`] : []),
+        ...(optionalFailed.length > 0 ? [`Checks it does not require failed: ${optionalFailed.join(", ")}.`] : []),
+        ...(noReview ? ["No code review has started on this head, though one ran on an earlier head."] : []),
+      ].join(" "),
+    ChecksSettled: ({ head, failed }) =>
       failed.length === 0
-        ? `CI passed on ${short(head)}.`
-        : `CI finished on ${short(head)} with failing required checks: ${listed(failed, summaries)}.`,
+        ? `The checks CI does not require ended on ${short(head)}, and passed.`
+        : `The checks CI does not require ended on ${short(head)}, and these failed: ${failed.join(", ")}.`,
     ReviewSubmitted: ({ author, state }) => `${author} submitted a review: ${state.replace("_", " ")}.`,
     ReviewCommentPosted: ({ author, kind }) => `${author} posted a comment with a ${kind}.`,
     ThreadOpened: ({ author }) => `${author} opened a review thread.`,
