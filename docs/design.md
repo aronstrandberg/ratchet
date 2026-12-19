@@ -184,7 +184,8 @@ must not wake anything. Three layers reduce it, and none is a free-form filter.
 | Change | Wakes an owner | Note |
 | --- | --- | --- |
 | First required check fails on a head | Yes | Later failures on the same head wait for the end |
-| CI ends on a head | Yes | With the checks that failed, or passed after failing |
+| CI ends on a head | Yes | With the checks that failed, the checks it does not require that still run or failed, and whether no code review started on a head after an earlier one had one |
+| The checks CI does not require end after CI did | Yes | Only when the end of CI named them as still running |
 | A person submits a review or opens a thread | Yes | |
 | A bot opens a thread with a finding | Yes | |
 | A thread is resolved | No | Sent with the next wake-up |

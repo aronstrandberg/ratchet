@@ -48,6 +48,23 @@ const observe = (...observations: ReadonlyArray<PullRequestFacts>) =>
     }),
   )
 
+/** Every line told for the observations, in order. */
+const toldEach = (...observations: ReadonlyArray<PullRequestFacts>) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      let state: PullRequestState = PullRequestState.Unseen({ subscribers: [] })
+      const told: Array<string> = []
+
+      for (const observation of observations) {
+        const next: PullRequestState = yield* Machine.replay(pullRequestMachine, [PullRequestEvent.Observed({ facts: observation })], { from: state })
+        told.push(...changes(state, next).map(describe))
+        state = next
+      }
+
+      return told
+    }),
+  )
+
 test("CI on one head reports its first failure and its end, and nothing in between", async () => {
   const seen = await observe(
     facts({ checks: [check("a", "pending"), check("b", "pending"), check("c", "pending")] }),
@@ -67,6 +84,45 @@ test("an optional check that fails or stays pending does not hold or fail CI", a
   )
 
   expect(seen).toEqual([[], ["CiFinished"]])
+})
+
+test("an optional check that outlasts CI is named when CI ends, and told again when it ends", async () => {
+  const checks = (optional: Check["state"]) => [check("required", "success"), check("optional", optional, false)]
+
+  const seen = await observe(
+    facts({ checks: [check("required", "pending"), check("optional", "pending", false)] }),
+    facts({ checks: checks("pending") }),
+    facts({ checks: checks("pending") }),
+    facts({ checks: checks("failure") }),
+  )
+
+  expect(seen).toEqual([[], ["CiFinished"], [], ["ChecksSettled"]])
+
+  expect(await toldEach(
+    facts({ checks: [check("required", "pending"), check("optional", "pending", false)] }),
+    facts({ checks: checks("pending") }),
+    facts({ checks: checks("failure") }),
+  )).toEqual([
+    "CI passed on aaa. Checks it does not require still run: optional.",
+    "The checks CI does not require ended on aaa, and these failed: optional.",
+  ])
+})
+
+test("CI's end on a head says when no code review started on it, once an earlier head had one", async () => {
+  const told = await toldEach(
+    facts({ head: "aaa", checks: [check("ci", "pending")] }),
+    facts({ head: "aaa", checks: [check("ci", "success")] }),
+    facts({ head: "aaa", checks: [check("ci", "success"), check("Claude Code Review", "success", false, true)] }),
+    facts({ head: "bbb", checks: [check("ci", "pending")] }),
+    facts({ head: "bbb", checks: [check("ci", "success")] }),
+  )
+
+  expect(told).toEqual([
+    "CI passed on aaa.",
+    "Code review finished on aaa: Claude Code Review passed.",
+    "The head moved to bbb.",
+    "CI passed on bbb. No code review has started on this head, though one ran on an earlier head.",
+  ])
 })
 
 test("a push starts CI over, so the new head can report a failure again", async () => {
