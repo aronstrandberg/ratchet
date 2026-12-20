@@ -5,6 +5,7 @@ import type { OpenCodeStream } from "./gateway/opencode-stream.ts"
 import type { SignIn } from "./gateway/sign-in.ts"
 import type { WebhookStream } from "./gateway/webhook-stream.ts"
 import type { Hub } from "./hub/entrypoint.ts"
+import type { McpHost } from "./hub/mcp-host.ts"
 
 /** What the runtime hands the Worker: its bindings and its settings. Only composition roots read it. */
 export interface Env extends Settings {
@@ -16,6 +17,7 @@ export interface Env extends Settings {
   readonly GITHUB_POLLER: DurableObjectNamespace<GitHubPoller>
   readonly SIGN_IN: DurableObjectNamespace<SignIn>
   readonly WEBHOOK_STREAM: DurableObjectNamespace<WebhookStream>
+  readonly MCP_HOST: DurableObjectNamespace<McpHost>
   readonly HUB: Service<Hub>
   readonly GATEWAY: Service<Gateway>
   readonly INDEX: D1Database

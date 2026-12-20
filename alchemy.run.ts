@@ -51,6 +51,7 @@ export default Alchemy.Stack(
         GITHUB_POLLER: Cloudflare.DurableObject("GitHubPoller"),
         SIGN_IN: Cloudflare.DurableObject("SignIn"),
         WEBHOOK_STREAM: Cloudflare.DurableObject("WebhookStream"),
+        MCP_HOST: Cloudflare.DurableObject("McpHost"),
         HUB: Cloudflare.WorkerEntrypoint("Hub"),
         GATEWAY: Cloudflare.WorkerEntrypoint("Gateway"),
         INDEX: Cloudflare.D1.Database("Index"),
