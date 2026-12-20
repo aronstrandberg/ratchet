@@ -1,7 +1,6 @@
 import type { Env } from "./env.ts"
 import { Result, Schema } from "effect"
 import { Answer } from "./protocol/decision.ts"
-import * as Mcp from "./hub/mcp.ts"
 import { buildRoute } from "./gateway/build-route.ts"
 
 export {
@@ -22,6 +21,8 @@ export { SignIn } from "./gateway/sign-in.ts"
 export { WebhookStream } from "./gateway/webhook-stream.ts"
 
 export { Hub } from "./hub/entrypoint.ts"
+
+export { McpHost } from "./hub/mcp-host.ts"
 
 const AnswerBody = Schema.Struct({
   option: Schema.optional(Schema.String),
@@ -52,7 +53,7 @@ const route = async (request: Request, env: Env): Promise<Response> => {
     case "/tree":
       return Response.json(await env.HUB.tree())
     case "/mcp":
-      return Mcp.handle(env, request)
+      return env.MCP_HOST.getByName("default").fetch(request)
     case "/resources":
       return Response.json(await env.HUB.resources())
     case "/prs":

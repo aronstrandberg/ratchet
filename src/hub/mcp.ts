@@ -760,8 +760,6 @@ const handlers = (env: Env) => {
   )
 }
 
-// A long-lived server, so a session's client can hold a subscription open: when Ratchet restarts, the
-// subscription drops, and OpenCode reopens it and lists the tools again, which picks up a deploy's new tools.
 const layer = (env: Env) =>
   McpServer.layerHttp({
     name: "ratchet",
@@ -772,11 +770,10 @@ const layer = (env: Env) =>
     registrations: McpServer.toolkit(SessionTools).pipe(Layer.provide(handlers(env))),
   })
 
-let web: ((request: Request) => Promise<Response>) | undefined
-
-/** Serves the hub's MCP endpoint, the tools sessions call. */
-export const handle = (env: Env, request: Request): Promise<Response> => {
-  web ??= HttpRouter.toWebHandler(layer(env)).handler
-
-  return web(request)
-}
+/**
+ * The hub's MCP endpoint, the tools sessions call, as a long-lived server.
+ *
+ * A session's client holds a subscription open: when Ratchet restarts, the subscription drops, and OpenCode reopens
+ * it and lists the tools again, which picks up a deploy's new tools.
+ */
+export const handler = (env: Env): ((request: Request) => Promise<Response>) => HttpRouter.toWebHandler(layer(env)).handler
