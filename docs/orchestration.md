@@ -68,11 +68,11 @@ what it follows, its open decisions and when it last changed.
 `task_message({ task, text })` sends at most 1,000 characters to the task right
 above the sender's, right below it, or beside it under the same parent, and
 reaches every session of it: a running one reads it in its turn, an idle one is
-woken. A session that moved to a side task with `task_start` sends as whichever
-of its tasks is related to the receiver, preferring the parent or child relation
-over a sibling. Siblings find each other with `task_children` on their
-orchestrator's task. The worker's first prompt is a message from Ratchet, not a
-user prompt, so it does not count as the user's.
+woken. A message comes from the session's current task: a session that moved to
+a side task with `task_start` returns to the task it left with `task_switch`
+before it messages as that task. Siblings find each other with `task_children`
+on their orchestrator's task. The worker's first prompt is a message from
+Ratchet, not a user prompt, so it does not count as the user's.
 
 A message to a worker the user prompted within the last hour still goes: the
 worker is told the user's instructions win where they disagree, and the
