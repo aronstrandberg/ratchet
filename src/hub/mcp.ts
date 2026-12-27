@@ -187,9 +187,9 @@ const TaskDelegate = Tool.make("task_delegate", {
 
 const TaskMessage = Tool.make("task_message", {
   description:
-    "Send a short message to the task right below yours (a worker) or right above it (your orchestrator). It reaches every session of that task: a running one reads it in its current turn, an idle one is woken. Use it to steer a worker or answer its question; use task_report for where your own task stands, and decision_raise for a choice. When the user prompted the worker within the last hour, the message still goes, the worker is told the user's instructions win where they disagree, and the result says when they prompted it. When tasks have woken each other more than 5 times in 10 minutes, or 20 times since the user last prompted any task above, a message arrives without starting a turn.",
+    "Send a short message to the task right below yours (a worker), right above it (your orchestrator), or beside it under the same orchestrator (another of its workers), to collaborate. It reaches every session of that task: a running one reads it in its current turn, an idle one is woken. Use it to steer a worker or answer its question; use task_report for where your own task stands, and decision_raise for a choice. When the user prompted the worker within the last hour, the message still goes, the worker is told the user's instructions win where they disagree, and the result says when they prompted it. When tasks have woken each other more than 5 times in 10 minutes, or 20 times since the user last prompted any task above, a message arrives without starting a turn.",
   parameters: Schema.Struct({
-    task: TaskId.annotate({ description: "The task to send to: a worker of yours (task_children lists them) or your orchestrator." }),
+    task: TaskId.annotate({ description: "The task to send to: a worker of yours (task_children lists them), your orchestrator, or another of its workers (task_children with your orchestrator's task lists them)." }),
     text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(Messages.messageLength)).annotate({
       description: "The message, in at most 1,000 characters. Link to anything longer.",
     }),
@@ -237,7 +237,7 @@ const QuestionEscalate = Tool.make("question_escalate", {
 
 const TaskChildren = Tool.make("task_children", {
   description:
-    "List the workers of this session's task: each one's state, last report, brief version, what it follows with its status, its open decisions and when it last changed. Read it instead of reading the workers' sessions.",
+    "List the workers of this session's task, or of the task right above it, which are the tasks beside yours: each one's state, last report, brief version, what it follows with its status, its open decisions and when it last changed. Read it instead of reading the workers' sessions.",
   parameters: Schema.Struct({ task: taskParameter }),
   success: Delegation.Workers,
   failure: Failure,
@@ -612,7 +612,7 @@ const explain = Match.type<ToolFailure>().pipe(
     UnknownTask: (failure) => `${failure.message}. task_current names this session's task.`,
     NotYourWorker: (failure) => `${failure.message}. task_children lists your workers.`,
     UnknownQuestion: (failure) => failure.message,
-    NotRelated: (failure) => `${failure.message}. task_children lists your workers.`,
+    NotRelated: (failure) => `${failure.message}. task_children lists your workers, and with your orchestrator's task the tasks beside yours.`,
     OwnDecision: (failure) => failure.message,
     NotAddressee: (failure) =>
       `${failure.message}. A decision is answered by the task it was raised or handed to, or a task above that one.`,

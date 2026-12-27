@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { Clock, Effect } from "effect"
+import { Clock, Effect, Option } from "effect"
 import { SessionId, TaskId } from "../protocol/ids.ts"
 import { SessionFact, SessionOrigin } from "../protocol/session.ts"
 import * as Delegation from "./delegation.ts"
@@ -94,5 +94,39 @@ test("messages past the guard on turns between tasks arrive without starting a t
       const last = (yield* outside.wakes).at(-1)
       expect(last?.resume).toBe(false)
       expect(last?.text).toContain("Held to the next turn")
+    }),
+  ))
+
+test("two workers of one orchestrator message each other, and see each other in their orchestrator's workers", () =>
+  run(
+    Effect.gen(function* () {
+      const { parent, worker, messages, outside } = yield* setUp
+      const delegation = yield* Delegation.Service
+      const other = yield* delegation.delegate(orchestrator, "Invoice routes", "Move the invoice routes.", [])
+
+      const sent = yield* messages.send(worker.session, other.task, "I moved the shared middleware; rebase onto it.")
+
+      expect(sent).toMatchObject({ task: other.task, reached: 1, turn: true })
+      const toOther = (yield* outside.wakes).at(-1)
+      expect(toOther?.session).toBe(other.session)
+      expect(toOther?.text).toContain("a task beside yours")
+
+      const beside = yield* delegation.workers(worker.session, Option.some(parent))
+      expect(beside.workers.map((found) => found.task)).toEqual(expect.arrayContaining([worker.task, other.task]))
+    }),
+  ))
+
+test("a session that moved to a side task still messages its worker as the task above it", () =>
+  run(
+    Effect.gen(function* () {
+      const { parent, worker, messages, outside } = yield* setUp
+      const side = yield* Effect.flatMap(Tasks.Service, (tasks) => tasks.start(orchestrator, "Faster profile reads", "child"))
+
+      expect(side).not.toBe(parent)
+      yield* messages.send(orchestrator, worker.task, "Do the invoices first.")
+      const toWorker = (yield* outside.wakes).at(-1)
+      expect(toWorker?.session).toBe(worker.session)
+      expect(toWorker?.text).toContain("your orchestrator")
+      expect(toWorker?.text).toContain(`task_message to ${parent}`)
     }),
   ))
