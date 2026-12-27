@@ -26,7 +26,7 @@ import * as Tasks from "./tasks.ts"
 const instructions = `Ratchet tracks this session's work as tasks. A session works on one task at a time.
 
 - When you start on something that is not part of your current task, call task_start first, so the new work is
-  recorded as its own task.
+  recorded as its own task. When you go back to a task you left, call task_switch.
 - When a significant piece of work can be done separately, call task_fork instead of doing it here. The fork is a
   new session with this session's history. Say in its prompt exactly what it should do. A fork starts in this
   session's directory: when it will edit files, tell it to create a worktree of its own and move there first.
@@ -100,6 +100,18 @@ const TaskStart = Tool.make("task_start", {
       description:
         "child: the new task came out of the current one. sibling: it is unrelated to the current one and gets the same parent.",
     }),
+  }),
+  success: Schema.Struct({ task: Tasks.TaskView, left: Tasks.TaskView.fields.id }),
+  failure: Failure,
+  failureMode: "return",
+  dependencies: [McpSchema.McpRequestContext],
+})
+
+const TaskSwitch = Tool.make("task_switch", {
+  description:
+    "Make a task this session worked on before its current task again. Use it when the session returns to work it left with task_start: messages, reports and new resources then act for that task.",
+  parameters: Schema.Struct({
+    task: TaskId.annotate({ description: "The task to return to, by its ID from task_start, pr_list or task_current." }),
   }),
   success: Schema.Struct({ task: Tasks.TaskView, left: Tasks.TaskView.fields.id }),
   failure: Failure,
@@ -496,6 +508,7 @@ const ResourceUnregister = Tool.make("resource_unregister", {
 const SessionTools = Toolkit.make(
   TaskCurrent,
   TaskStart,
+  TaskSwitch,
   TaskRename,
   TaskFork,
   SubagentDeclare,
@@ -612,7 +625,8 @@ const explain = Match.type<ToolFailure>().pipe(
     UnknownTask: (failure) => `${failure.message}. task_current names this session's task.`,
     NotYourWorker: (failure) => `${failure.message}. task_children lists your workers.`,
     UnknownQuestion: (failure) => failure.message,
-    NotRelated: (failure) => `${failure.message}. task_children lists your workers, and with your orchestrator's task the tasks beside yours.`,
+    NotRelated: (failure) =>
+      `${failure.message}. task_children lists your workers, and with your orchestrator's task the tasks beside yours. task_switch returns to a task this session left.`,
     OwnDecision: (failure) => failure.message,
     NotAddressee: (failure) =>
       `${failure.message}. A decision is answered by the task it was raised or handed to, or a task above that one.`,
@@ -676,6 +690,7 @@ const handlers = (env: Env) => {
     SessionTools.of({
       task_current: () => tasks((service, session) => service.current(session)),
       task_start: ({ title, relation }) => tasks((service, session) => service.start(session, title, relation)),
+      task_switch: ({ task }) => tasks((service, session) => service.switchTo(session, task)),
       task_rename: ({ title, task }) =>
         tasks((service, session) => service.rename(session, title, Option.fromUndefinedOr(task))),
       task_fork: ({ title, prompt }) =>

@@ -52,40 +52,19 @@ export const make = Effect.gen(function* () {
   const wakes = yield* Wakes.Service
   const guard = yield* TreeTurns.Service
 
-  /** How a task the session works on relates to the receiver, or null for not at all. */
-  const relation = (from: TaskId, fromParent: TaskId | null, to: TaskId, toParent: TaskId | null) =>
-    toParent === from ? ("down" as const) : fromParent === to ? ("up" as const) : to !== from && fromParent !== null && toParent === fromParent ? ("beside" as const) : null
-
   const send = Effect.fn("Messages.send")(function* (session: SessionId, to: TaskId, text: string) {
-    const current = yield* tasks.taskOf(session)
+    const from = yield* tasks.taskOf(session)
+    const sender = yield* cells.task(from)
     const target = yield* cells.task(to)
 
     if (isUnborn(target)) return yield* new UnknownTask({ task: to })
 
-    // A session that moved to a side task still answers for the tasks it left, so it sends as whichever of its tasks
-    // is related to the receiver, its current one first, and as the parent or child before a task beside.
-    const candidates: Array<{ readonly from: TaskId; readonly title: string; readonly kind: "down" | "up" | "beside" }> = []
+    if (isUnborn(sender)) return yield* new Tasks.NoTask({ session })
+    const down = target.parent === from
+    const up = sender.parent === to
+    const beside = to !== from && sender.parent !== null && target.parent === sender.parent
 
-    for (const from of [current, ...(yield* tasks.tasksOf(session)).filter((task) => task !== current)]) {
-      const sender = yield* cells.task(from)
-
-      if (isUnborn(sender)) continue
-      const kind = relation(from, sender.parent, to, target.parent)
-
-      if (kind !== null) candidates.push({ from, title: sender.title, kind })
-    }
-
-    const chosen = candidates.find((candidate) => candidate.kind !== "beside") ?? candidates[0]
-
-    if (chosen === undefined) {
-      if (isUnborn(yield* cells.task(current))) return yield* new Tasks.NoTask({ session })
-
-      return yield* new NotRelated({ from: current, to })
-    }
-
-    const { from, title, kind } = chosen
-    const down = kind === "down"
-    const up = kind === "up"
+    if (!down && !up && !beside) return yield* new NotRelated({ from, to })
     const at = yield* Clock.currentTimeMillis
 
     const prompted = down ? yield* guard.lastPrompt(target.sessions) : null
@@ -98,7 +77,7 @@ export const make = Effect.gen(function* () {
     const role = down ? "your orchestrator" : up ? "your worker" : "a task beside yours, under the same orchestrator"
 
     const body = [
-      `Ratchet: a message from ${role}, task "${title}" (${from}, session ${session}):`,
+      `Ratchet: a message from ${role}, task "${sender.title}" (${from}, session ${session}):`,
       "",
       text.trim(),
       "",

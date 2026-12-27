@@ -73,6 +73,15 @@ export interface Interface {
     placement: Placement,
   ) => Effect.Effect<{ readonly task: TaskView; readonly left: TaskId }, NoTask | Failure>
   /**
+   * Makes a task the session worked on before its current task again, and returns it with the task the session left.
+   *
+   * What the old task held for this session moves along, as with `start`.
+   */
+  readonly switchTo: (
+    session: SessionId,
+    task: TaskId,
+  ) => Effect.Effect<{ readonly task: TaskView; readonly left: TaskId }, NoTask | NotATaskOfSession | Failure>
+  /**
    * Gives a task the session has worked on a new title. `task` is the session's current task when it is not
    * given.
    */
@@ -263,16 +272,20 @@ export const make = Effect.gen(function* () {
     return view(id, state)
   })
 
-  const start = Effect.fn("Tasks.start")(function* (session: SessionId, title: string, placement: Placement) {
-    const from = yield* liveTaskOf(session)
-    const id = yield* newTaskId
+  /**
+   * Makes `to` the session's current task, moving what `from` held for the session: that it runs, its subagents
+   * and its open questions.
+   */
+  const move = Effect.fnUntraced(function* (
+    session: SessionId,
+    from: { readonly id: TaskId; readonly state: LiveTask },
+    to: TaskId,
+    answersAbove: boolean,
+  ) {
     const mine = from.state.subagents.filter((subagent) => subagent.of === session)
-    const parent = placement === "child" ? from.id : from.state.parent
-
-    yield* cells.sendTask(id, TaskEvent.Created({ title, parent, session }))
 
     let state = yield* cells.sendTask(
-      id,
+      to,
       TaskEvent.Observed({
         session,
         running: from.state.running.includes(session),
@@ -280,25 +293,46 @@ export const make = Effect.gen(function* () {
         questions: from.state.questions
           .filter((question) => question.session === session)
           .map(({ id, kind, title }) => ({ id, kind, title })),
-        toParent: false,
+        toParent: answersAbove,
       }),
     )
 
     for (const subagent of mine) {
       if (subagent.kind === "watching") {
-        state = yield* cells.sendTask(id, TaskEvent.SubagentDeclared({ session: subagent.session, kind: "watching" }))
+        state = yield* cells.sendTask(to, TaskEvent.SubagentDeclared({ session: subagent.session, kind: "watching" }))
       }
     }
 
-    yield* cells.bind(session, id)
+    yield* cells.bind(session, to)
     yield* cells.sendTask(from.id, TaskEvent.Observed({ session, running: false, subagents: [], questions: [], toParent: false }))
     // The session's metadata is a copy for people who read the session. The gateway writes it again each
     // time it connects to OpenCode, so a failed write here is repaired then.
-    yield* control.recordTask(session, id).pipe(
+    yield* control.recordTask(session, to).pipe(
       Effect.catch((failure) => Effect.logWarning("the session's metadata does not name its new task yet", failure)),
     )
 
+    return state
+  })
+
+  const start = Effect.fn("Tasks.start")(function* (session: SessionId, title: string, placement: Placement) {
+    const from = yield* liveTaskOf(session)
+    const id = yield* newTaskId
+    const parent = placement === "child" ? from.id : from.state.parent
+
+    yield* cells.sendTask(id, TaskEvent.Created({ title, parent, session }))
+    const state = yield* move(session, from, id, false)
+
     return isUnborn(state) ? yield* new NoTask({ session }) : { task: view(id, state), left: from.id }
+  })
+
+  const switchTo = Effect.fn("Tasks.switchTo")(function* (session: SessionId, task: TaskId) {
+    const from = yield* liveTaskOf(session)
+
+    if (!(yield* tasksOf(session)).includes(task)) return yield* new NotATaskOfSession({ session, task })
+
+    const state = task === from.id ? from.state : yield* move(session, from, task, yield* toParent(task))
+
+    return isUnborn(state) ? yield* new NoTask({ session }) : { task: view(task, state), left: from.id }
   })
 
   const rename = Effect.fn("Tasks.rename")(function* (session: SessionId, title: string, task: Option.Option<TaskId>) {
@@ -328,6 +362,7 @@ export const make = Effect.gen(function* () {
     taskOf,
     tasksOf,
     current,
+    switchTo,
     start,
     rename,
     fork: (session, title, prompt) => control.fork(session, title, prompt),

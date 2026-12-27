@@ -116,17 +116,26 @@ test("two workers of one orchestrator message each other, and see each other in 
     }),
   ))
 
-test("a session that moved to a side task still messages its worker as the task above it", () =>
+test("a session that moved to a side task messages its worker as the task above it after switching back to it", () =>
   run(
     Effect.gen(function* () {
       const { parent, worker, messages, outside } = yield* setUp
-      const side = yield* Effect.flatMap(Tasks.Service, (tasks) => tasks.start(orchestrator, "Faster profile reads", "child"))
+      const tasks = yield* Tasks.Service
+      const side = yield* tasks.start(orchestrator, "Faster profile reads", "child")
 
-      expect(side).not.toBe(parent)
+      yield* messages.send(orchestrator, worker.task, "From the side task.")
+      expect((yield* outside.wakes).at(-1)?.text).toContain("a task beside yours")
+
+      const back = yield* tasks.switchTo(orchestrator, parent)
+      expect({ task: back.task.id, left: back.left }).toEqual({ task: parent, left: side.task.id })
+      expect(yield* tasks.taskOf(orchestrator)).toBe(parent)
+
       yield* messages.send(orchestrator, worker.task, "Do the invoices first.")
       const toWorker = (yield* outside.wakes).at(-1)
-      expect(toWorker?.session).toBe(worker.session)
       expect(toWorker?.text).toContain("your orchestrator")
       expect(toWorker?.text).toContain(`task_message to ${parent}`)
+
+      const elsewhere = yield* Effect.flip(tasks.switchTo(orchestrator, worker.task))
+      expect(elsewhere._tag).toBe("NotATaskOfSession")
     }),
   ))
