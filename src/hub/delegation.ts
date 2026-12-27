@@ -142,9 +142,14 @@ export const make = Effect.gen(function* () {
 
   const workers = Effect.fn("Delegation.workers")(function* (session: SessionId, task: Option.Option<TaskId>) {
     const worked = yield* tasks.tasksOf(session)
-    const id = Option.isSome(task) ? task.value : yield* tasks.taskOf(session)
+    const current = yield* tasks.taskOf(session)
+    const id = Option.isSome(task) ? task.value : current
+    const above = yield* cells.task(current)
 
-    if (!worked.includes(id)) return yield* new Tasks.NotATaskOfSession({ session, task: id })
+    // The workers of the task above are the tasks beside this one, which it may message.
+    if (!worked.includes(id) && (isUnborn(above) || above.parent !== id)) {
+      return yield* new Tasks.NotATaskOfSession({ session, task: id })
+    }
 
     const found: Array<Worker> = []
 

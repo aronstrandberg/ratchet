@@ -14,10 +14,10 @@ export const messageLength = 1_000
 /** How long after the user prompted a worker a message from its orchestrator says so. */
 export const userHold: Duration.Input = "1 hour"
 
-/** Messages go only between a task and the task right above or below it. */
+/** Messages go only between a task and the task right above it, right below it, or beside it under the same parent. */
 export class NotRelated extends Schema.TaggedError<NotRelated>()("NotRelated", { from: TaskId, to: TaskId }) {
   override get message(): string {
-    return `${this.to} is neither the task above ${this.from} nor a task right below it`
+    return `${this.to} is not the task above ${this.from}, a task right below it, or a task beside it under the same parent`
   }
 }
 
@@ -35,7 +35,7 @@ export type Sent = typeof Sent.Type
 
 type Failure = Cells.CellUnavailable | Index.IndexError
 
-/** Short messages between an orchestrator and its workers. */
+/** Short messages between an orchestrator and its workers, and between workers of one orchestrator. */
 export interface Interface {
   readonly send: (
     session: SessionId,
@@ -52,17 +52,40 @@ export const make = Effect.gen(function* () {
   const wakes = yield* Wakes.Service
   const guard = yield* TreeTurns.Service
 
+  /** How a task the session works on relates to the receiver, or null for not at all. */
+  const relation = (from: TaskId, fromParent: TaskId | null, to: TaskId, toParent: TaskId | null) =>
+    toParent === from ? ("down" as const) : fromParent === to ? ("up" as const) : to !== from && fromParent !== null && toParent === fromParent ? ("beside" as const) : null
+
   const send = Effect.fn("Messages.send")(function* (session: SessionId, to: TaskId, text: string) {
-    const from = yield* tasks.taskOf(session)
-    const sender = yield* cells.task(from)
+    const current = yield* tasks.taskOf(session)
     const target = yield* cells.task(to)
 
     if (isUnborn(target)) return yield* new UnknownTask({ task: to })
 
-    if (isUnborn(sender)) return yield* new Tasks.NoTask({ session })
-    const down = target.parent === from
+    // A session that moved to a side task still answers for the tasks it left, so it sends as whichever of its tasks
+    // is related to the receiver, its current one first, and as the parent or child before a task beside.
+    const candidates: Array<{ readonly from: TaskId; readonly title: string; readonly kind: "down" | "up" | "beside" }> = []
 
-    if (!down && sender.parent !== to) return yield* new NotRelated({ from, to })
+    for (const from of [current, ...(yield* tasks.tasksOf(session)).filter((task) => task !== current)]) {
+      const sender = yield* cells.task(from)
+
+      if (isUnborn(sender)) continue
+      const kind = relation(from, sender.parent, to, target.parent)
+
+      if (kind !== null) candidates.push({ from, title: sender.title, kind })
+    }
+
+    const chosen = candidates.find((candidate) => candidate.kind !== "beside") ?? candidates[0]
+
+    if (chosen === undefined) {
+      if (isUnborn(yield* cells.task(current))) return yield* new Tasks.NoTask({ session })
+
+      return yield* new NotRelated({ from: current, to })
+    }
+
+    const { from, title, kind } = chosen
+    const down = kind === "down"
+    const up = kind === "up"
     const at = yield* Clock.currentTimeMillis
 
     const prompted = down ? yield* guard.lastPrompt(target.sessions) : null
@@ -72,10 +95,10 @@ export const make = Effect.gen(function* () {
 
     const turn = yield* guard.claim(to, at)
 
-    const role = down ? "your orchestrator" : "your worker"
+    const role = down ? "your orchestrator" : up ? "your worker" : "a task beside yours, under the same orchestrator"
 
     const body = [
-      `Ratchet: a message from ${role}, task "${sender.title}" (${from}, session ${session}):`,
+      `Ratchet: a message from ${role}, task "${title}" (${from}, session ${session}):`,
       "",
       text.trim(),
       "",
