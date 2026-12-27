@@ -4,6 +4,10 @@ How a session hands work to other sessions and follows it through Ratchet, in
 place of long prompts and a timer that wakes the orchestrator to read its
 workers. Agreed on 14 December 2026.
 
+Sessions learn the workflow from the `orchestrate-tasks` skill
+(`src/hub/skills/orchestrate-tasks/SKILL.md`), which the hub serves over the MCP
+Skills extension. A change to the tools below changes that skill too.
+
 ## The tree
 
 A worker's task is a child of its orchestrator's task. The link is the task tree

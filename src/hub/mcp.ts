@@ -14,6 +14,7 @@ import * as Messages from "./messages.ts"
 import * as Questions from "./questions.ts"
 import { QuestionReply } from "../protocol/session.ts"
 import * as Reports from "./reports.ts"
+import { skills } from "./skills.ts"
 import * as Decisions from "./decisions.ts"
 import { type Services, runtime } from "./cluster.ts"
 import type { IndexError } from "./index-store.ts"
@@ -27,6 +28,8 @@ const instructions = `Ratchet tracks this session's work as tasks. A session wor
 
 - When you start on something that is not part of your current task, call task_start first, so the new work is
   recorded as its own task. When you go back to a task you left, call task_switch.
+- To hand work to other sessions and follow it, or when you were started as a worker, use the orchestrate-tasks
+  skill this server serves.
 - When a significant piece of work can be done separately, call task_fork instead of doing it here. The fork is a
   new session with this session's history. Say in its prompt exactly what it should do. A fork starts in this
   session's directory: when it will edit files, tell it to create a worktree of its own and move there first.
@@ -782,7 +785,10 @@ const layer = (env: Env) =>
     instructions,
     path: "/mcp",
     protocols: [McpProtocol.v2026_07_28],
-    registrations: McpServer.toolkit(SessionTools).pipe(Layer.provide(handlers(env))),
+    registrations: Layer.mergeAll(
+      McpServer.toolkit(SessionTools).pipe(Layer.provide(handlers(env))),
+      skills,
+    ),
   })
 
 /**
